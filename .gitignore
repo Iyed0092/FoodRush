@@ -1,0 +1,8 @@
+# Secrets : ne jamais partager le vrai fichier .env
+.env
+
+# Environnements et dépendances
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/

@@ -1,0 +1,112 @@
+// Contrat gRPC du Catalog Service de FoodRush.
+//
+// Ce fichier est la "source de vérité" partagée entre le serveur Python
+// et le client React : chacun génère son propre code à partir de lui.
+// Si vous le modifiez, régénérez le code Python ET TypeScript (voir README).
+//
+// Règle d'évolution : on AJOUTE des champs, valeurs et méthodes avec de
+// nouveaux numéros, sans jamais modifier ou réutiliser les numéros existants.
+// Les anciens clients continuent ainsi de fonctionner.
+
+syntax = "proto3";
+
+package catalog;
+
+// Les catégories de produits (même valeurs que l'enum Python Category).
+// En proto3, la première valeur d'un enum doit valoir 0 : on l'utilise
+// comme valeur "non renseignée", que le serveur refuse.
+enum Category {
+  CATEGORY_UNSPECIFIED = 0;
+  BURGER = 1;
+  PIZZA = 2;
+  WRAP = 3;
+  FRENCH_TACOS = 4;
+  SANDWICH = 5;
+  FRIED_CHICKEN = 6;
+  SALAD = 7;
+  BOWL = 8;
+  DESSERT = 9;
+}
+
+message Ingredient {
+  string id = 1;
+  string name = 2;
+  int32 quantity = 3;
+  string unit = 4;       // "g", "ml" ou "piece"
+  bool removable = 5;
+}
+
+message Product {
+  string id = 1;
+  string name = 2;
+  Category category = 3;
+  int32 base_price_cents = 4;   // prix en centimes : 850 = 8,50 €
+  string image_url = 5;
+  string description = 6;
+  repeated Ingredient ingredients = 7;
+}
+
+// Options de personnalisation, vendues à la portion.
+// quantity + unit = contenu d'UNE portion standard (ex. 30 g de cheddar),
+// price_cents = prix d'une portion, max_quantity = portions maximum par produit.
+message Sauce {
+  string id = 1;
+  string name = 2;
+  int32 quantity = 3;
+  string unit = 4;
+  int32 price_cents = 5;
+  int32 max_quantity = 6;
+}
+
+message Extra {
+  string id = 1;
+  string name = 2;
+  int32 quantity = 3;
+  string unit = 4;
+  int32 price_cents = 5;
+  int32 max_quantity = 6;
+}
+
+message Beverage {
+  string id = 1;
+  string name = 2;
+  int32 quantity = 3;
+  string unit = 4;
+  int32 price_cents = 5;
+  int32 max_quantity = 6;
+}
+
+// Messages de requête / réponse : un message par méthode,
+// pour pouvoir ajouter des champs plus tard sans casser le contrat.
+message ListCategoriesRequest {}
+
+message ListCategoriesResponse {
+  repeated Category categories = 1;
+}
+
+message ListProductsByCategoryRequest {
+  Category category = 1;
+}
+
+message ListProductsByCategoryResponse {
+  repeated Product products = 1;
+}
+
+message GetProductRequest {
+  string product_id = 1;
+}
+
+// Un produit (avec sa recette) et les options que le client peut lui ajouter.
+message GetProductResponse {
+  Product product = 1;
+  repeated Sauce sauces = 2;        // sauces proposées avec CE produit
+  repeated Extra extras = 3;        // extras proposés avec CE produit
+  repeated Beverage beverages = 4;  // boissons (communes à tous les produits)
+}
+
+service CatalogService {
+  rpc ListCategories(ListCategoriesRequest) returns (ListCategoriesResponse);
+  rpc ListProductsByCategory(ListProductsByCategoryRequest) returns (ListProductsByCategoryResponse);
+  // Erreur NOT_FOUND si le produit n'existe pas.
+  rpc GetProduct(GetProductRequest) returns (GetProductResponse);
+}

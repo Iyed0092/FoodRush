@@ -1,0 +1,101 @@
+# Démarre les composants serveur de FoodRush :
+#   catalog-db + catalog-service, order-db + order-service, et Envoy (proxy gRPC-Web).
+# Utilisation (depuis le dossier infrastructure/) :  docker compose up -d --build
+#
+# Les variables ${...} sont lues dans le fichier infrastructure/.env (copie de .env.example).
+# Sur le réseau Docker, chaque conteneur est joignable par le NOM de son service
+# (ex. l'Order Service appelle le Catalogue sur catalog-service:50051).
+
+name: foodrush
+
+services:
+  # --- Catalog Service et sa base ------------------------------------------
+  catalog-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${CATALOG_DB_USER:?Copiez .env.example en .env}
+      POSTGRES_PASSWORD: ${CATALOG_DB_PASSWORD:?Copiez .env.example en .env}
+      POSTGRES_DB: ${CATALOG_DB_NAME:?Copiez .env.example en .env}
+    ports:
+      - "5432:5432"
+    volumes:
+      # Nom de volume conservé depuis la première version : les données existantes sont gardées.
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  catalog-service:
+    build: ../services/catalog-service
+    environment:
+      POSTGRES_USER: ${CATALOG_DB_USER}
+      POSTGRES_PASSWORD: ${CATALOG_DB_PASSWORD}
+      POSTGRES_DB: ${CATALOG_DB_NAME}
+      POSTGRES_HOST: catalog-db        # nom du service Docker = nom d'hôte sur le réseau Docker
+      POSTGRES_PORT: "5432"
+      GRPC_PORT: "50051"
+    ports:
+      - "8000:8000"     # FastAPI : /health
+      - "50051:50051"   # gRPC natif
+    depends_on:
+      catalog-db:
+        condition: service_healthy     # attend que PostgreSQL soit prêt
+    restart: unless-stopped
+
+  # --- Order Service et sa base (séparée de celle du Catalogue) ----------------
+  order-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${ORDER_DB_USER:?Copiez .env.example en .env}
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD:?Copiez .env.example en .env}
+      POSTGRES_DB: ${ORDER_DB_NAME:?Copiez .env.example en .env}
+    ports:
+      - "5433:5432"     # 5433 côté machine hôte, car 5432 est déjà pris par catalog-db
+    volumes:
+      - order-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  order-service:
+    build: ../services/order-service
+    environment:
+      POSTGRES_USER: ${ORDER_DB_USER}
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD}
+      POSTGRES_DB: ${ORDER_DB_NAME}
+      POSTGRES_HOST: order-db
+      POSTGRES_PORT: "5432"
+      GRPC_PORT: "50052"
+      CATALOG_GRPC_ADDRESS: catalog-service:50051   # appels gRPC vers le Catalogue
+    ports:
+      - "8001:8001"     # FastAPI : /health
+      - "50052:50052"   # gRPC natif
+    depends_on:
+      order-db:
+        condition: service_healthy
+      catalog-service:
+        condition: service_started
+    restart: unless-stopped
+
+  # --- Envoy : traduit le gRPC-Web du navigateur en gRPC -----------------------
+  envoy:
+    image: envoyproxy/envoy:v1.34-latest
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "8080:8080"     # gRPC-Web, appelé par React
+      - "9901:9901"     # administration Envoy (statistiques)
+    depends_on:
+      - catalog-service
+      - order-service
+    restart: unless-stopped
+
+volumes:
+  postgres-data:      # base du Catalogue
+  order-db-data:      # base des commandes

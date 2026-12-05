@@ -1,0 +1,97 @@
+# Envoy : proxy entre le navigateur et les microservices (Catalog et Order).
+#
+# Le navigateur ne sait pas parler gRPC "natif" (HTTP/2 avec trailers).
+# Il envoie donc du gRPC-Web (HTTP/1.1 ou HTTP/2, sans trailers).
+# Envoy reçoit ce gRPC-Web sur le port 8080, le TRADUIT en vrai gRPC,
+# et le transmet au bon serveur Python selon le nom du service appelé.
+#
+#   Navigateur --gRPC-Web--> Envoy :8080 --gRPC (HTTP/2)--> catalog-service :50051
+#                                                         --> order-service   :50052
+
+admin:
+  address:
+    socket_address: { address: 0.0.0.0, port_value: 9901 }   # page d'administration / statistiques
+
+static_resources:
+  listeners:
+    - name: grpc_web_listener
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 8080 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: grpc_web
+                codec_type: AUTO
+                access_log:   # affiche chaque requête dans les logs Docker d'Envoy
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                route_config:
+                  name: local_route
+                  virtual_hosts:
+                    - name: foodrush
+                      domains: ["*"]
+                      routes:
+                        # Toutes les méthodes du service "catalog.CatalogService" vont au Catalog Service.
+                        - match: { prefix: "/catalog.CatalogService/" }
+                          route: { cluster: catalog_service, timeout: 10s }
+                        # Toutes les méthodes du service "order.OrderService" vont à l'Order Service.
+                        - match: { prefix: "/order.OrderService/" }
+                          route: { cluster: order_service, timeout: 10s }
+                      # CORS : la page React (localhost:5173) appelle un autre "origin" (localhost:8080).
+                      typed_per_filter_config:
+                        envoy.filters.http.cors:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.CorsPolicy
+                          allow_origin_string_match:
+                            - prefix: "http://localhost"
+                          allow_methods: "POST, OPTIONS"
+                          allow_headers: "content-type, x-grpc-web, x-user-agent, grpc-timeout"
+                          expose_headers: "grpc-status, grpc-message"
+                          max_age: "1728000"
+                http_filters:
+                  - name: envoy.filters.http.grpc_web   # traduction gRPC-Web <-> gRPC
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_web.v3.GrpcWeb
+                  - name: envoy.filters.http.cors       # en-têtes CORS pour le navigateur
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.Cors
+                  - name: envoy.filters.http.router     # envoie la requête vers le cluster
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: catalog_service
+      type: STRICT_DNS            # "catalog-service" est résolu par le DNS de Docker
+      connect_timeout: 2s
+      lb_policy: ROUND_ROBIN
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}   # gRPC exige HTTP/2 vers le serveur Python
+      load_assignment:
+        cluster_name: catalog_service
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: catalog-service, port_value: 50051 }
+
+    - name: order_service
+      type: STRICT_DNS            # "order-service" est résolu par le DNS de Docker
+      connect_timeout: 2s
+      lb_policy: ROUND_ROBIN
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
+      load_assignment:
+        cluster_name: order_service
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: order-service, port_value: 50052 }

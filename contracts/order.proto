@@ -1,0 +1,102 @@
+// Contrat gRPC de l'Order Service de FoodRush.
+//
+// Le client (React, via Envoy) envoie uniquement des CHOIX : identifiants et
+// quantités, jamais de prix. L'Order Service lit les prix actuels dans le
+// Catalog Service (gRPC), calcule les totaux, puis enregistre la commande
+// avec ces prix "figés" (snapshot).
+// Si vous modifiez ce fichier, régénérez le code Python ET TypeScript (voir README).
+
+syntax = "proto3";
+
+package order;
+
+// ----- Ce que le client envoie -----------------------------------------------
+
+message OptionChoice {
+  string id = 1;        // identifiant de la sauce, de l'extra ou de la boisson dans le Catalogue
+  int32 quantity = 2;   // nombre de portions PAR produit personnalisé
+}
+
+// Un produit personnalisé. Deux produits identiques = un seul OrderItemRequest avec quantity = 2.
+message OrderItemRequest {
+  string base_product_id = 1;
+  int32 quantity = 2;                          // nombre de produits identiques
+  repeated string removed_ingredient_ids = 3;  // retirer un ingrédient ne change pas le prix
+  repeated OptionChoice extras = 4;
+  repeated OptionChoice sauces = 5;
+  OptionChoice beverage = 6;                   // facultatif (absent = pas de boisson)
+}
+
+message CreateOrderRequest {
+  repeated OrderItemRequest items = 1;
+}
+
+// ----- Ce que l'Order Service enregistre et renvoie -------------------------
+// unit_price_cents = prix unitaire appliqué AU MOMENT de la commande.
+
+message SelectedBaseProduct {
+  string base_product_id = 1;
+  int32 quantity = 2;
+  int32 unit_price_cents = 3;
+}
+
+message SelectedExtra {
+  string extra_id = 1;
+  int32 quantity = 2;
+  int32 unit_price_cents = 3;
+}
+
+message SelectedSauce {
+  string sauce_id = 1;
+  int32 quantity = 2;
+  int32 unit_price_cents = 3;
+}
+
+message SelectedBeverage {
+  string beverage_id = 1;
+  int32 quantity = 2;
+  int32 unit_price_cents = 3;
+}
+
+message OrderItem {
+  string id = 1;
+  SelectedBaseProduct base_product = 2;
+  repeated string removed_ingredient_ids = 3;
+  repeated SelectedExtra extras = 4;
+  repeated SelectedSauce sauces = 5;
+  SelectedBeverage beverage = 6;   // absent = pas de boisson
+  int32 total_price_cents = 7;     // prix unitaire personnalisé × base_product.quantity
+}
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  PENDING_PAYMENT = 1;   // validée et enregistrée, en attente du futur Payment Service
+}
+
+message Order {
+  string id = 1;
+  repeated OrderItem items = 2;
+  int32 total_price_cents = 3;
+  OrderStatus status = 4;
+  string created_at = 5;   // date ISO 8601 (UTC)
+}
+
+message CreateOrderResponse {
+  Order order = 1;
+}
+
+message GetOrderRequest {
+  string order_id = 1;
+}
+
+message GetOrderResponse {
+  Order order = 1;
+}
+
+service OrderService {
+  // Erreur INVALID_ARGUMENT si un choix est refusé (le message explique pourquoi),
+  // UNAVAILABLE si le Catalog Service ou la base des commandes ne répond pas.
+  rpc CreateOrder(CreateOrderRequest) returns (CreateOrderResponse);
+  // Erreur NOT_FOUND si la commande n'existe pas.
+  rpc GetOrder(GetOrderRequest) returns (GetOrderResponse);
+}
