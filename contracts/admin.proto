@@ -1,0 +1,66 @@
+// Contrat gRPC de l'Admin Service de FoodRush.
+//
+// L'Admin Service présente, pour chaque produit de la carte, les ventes réelles :
+// nombre vendu, chiffre d'affaires, dépenses (coût des ingrédients) et bénéfice.
+//   - les produits (nom, image, prix) viennent du Catalog Service (gRPC) ;
+//   - les ventes viennent des événements "order.paid" (Redis), complétés par
+//     l'Order Service (gRPC GetOrder) et enregistrés dans la base de l'Admin Service.
+// Seules les commandes PAYÉES comptent comme des ventes.
+// Si vous modifiez ce fichier, régénérez le code Python ET TypeScript (voir README).
+
+syntax = "proto3";
+
+package admin;
+
+import "catalog.proto";   // réutilise l'énumération catalog.Category
+
+// Ordre d'affichage des produits. Le tri est fait par le serveur.
+enum ProductSort {
+  PRODUCT_SORT_UNSPECIFIED = 0;  // = MOST_SOLD
+  MOST_SOLD = 1;     // nombre d'unités vendues, décroissant
+  NAME = 2;          // ordre alphabétique
+  PRICE_DESC = 3;    // prix de base, du plus cher au moins cher
+  PRICE_ASC = 4;     // prix de base, du moins cher au plus cher
+  MOST_PROFIT = 5;   // bénéfice, décroissant
+  MOST_REVENUE = 6;  // chiffre d'affaires, décroissant
+  BEST_MARGIN = 7;   // marge en pourcentage, décroissante (produits jamais vendus à la fin)
+}
+
+// Montants en centimes. Un produit = ce que le client a payé pour CE produit
+// personnalisé : extras, sauces et boisson compris.
+message ProductStats {
+  string product_id = 1;
+  string name = 2;
+  catalog.Category category = 3;
+  string image_url = 4;
+  int32 base_price_cents = 5;
+  int32 sold_quantity = 6;       // unités vendues (commandes payées)
+  int32 revenue_cents = 7;       // chiffre d'affaires
+  int32 cost_cents = 8;          // dépenses : coût des ingrédients au moment de la vente
+  int32 profit_cents = 9;        // revenue_cents - cost_cents
+  double margin_percent = 10;    // profit / chiffre d'affaires × 100 (0 si aucune vente)
+}
+
+message SalesTotals {
+  int32 paid_orders = 1;         // commandes payées contenant au moins un produit affiché
+  int32 sold_quantity = 2;
+  int32 revenue_cents = 3;
+  int32 cost_cents = 4;
+  int32 profit_cents = 5;
+  double margin_percent = 6;
+}
+
+message ListProductStatsRequest {
+  catalog.Category category = 1;   // CATEGORY_UNSPECIFIED = toute la carte
+  ProductSort sort = 2;
+}
+
+message ListProductStatsResponse {
+  repeated ProductStats products = 1;   // tous les produits, même jamais vendus
+  SalesTotals totals = 2;               // totaux des produits renvoyés
+}
+
+service AdminService {
+  // Erreur UNAVAILABLE si le Catalog Service ou la base de l'Admin Service ne répond pas.
+  rpc ListProductStats(ListProductStatsRequest) returns (ListProductStatsResponse);
+}

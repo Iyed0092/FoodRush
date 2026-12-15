@@ -919,3 +919,309 @@
     position: static;
   }
 }
+
+/* ---------- Espace administration ---------- */
+
+.site-footer a {
+  color: inherit;
+}
+
+.admin-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.admin-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.admin-tabs a {
+  padding: 10px 4px;
+  margin-right: 16px;
+  border-bottom: 3px solid transparent;
+  color: var(--color-muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.admin-tabs a.active {
+  border-bottom-color: var(--color-primary);
+  color: var(--color-text);
+}
+
+/* Filtres : une seule rangée, au-dessus de tout ce qu'ils concernent. */
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.filter-field select {
+  min-width: 220px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 500;
+}
+
+/* Pendant un rechargement, l'affichage précédent reste visible, atténué. */
+.admin-content {
+  transition: opacity 0.2s ease;
+}
+
+.admin-content--loading {
+  opacity: 0.55;
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
+  margin: 0 0 24px;
+}
+
+.stat-tile {
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.stat-tile dt {
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.stat-tile dd {
+  margin: 6px 0 0;
+  font-family: var(--font-heading);
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+/* Carte produit de l'administration : pas un lien, donc pas d'effet de survol. */
+.sold-card:hover {
+  transform: none;
+  box-shadow: var(--shadow-sm);
+}
+
+.sold-card__media {
+  position: relative;
+}
+
+.sold-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(43, 29, 22, 0.82);
+  color: white;
+  font-size: 0.85rem;
+  backdrop-filter: blur(4px);
+}
+
+.sold-badge strong {
+  font-size: 1rem;
+}
+
+.sold-card__meta {
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+
+/* ---------- Histogramme ventes / dépenses / bénéfice ---------- */
+
+.chart-card {
+  padding: 20px;
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.chart-card.skeleton {
+  min-height: 460px;
+}
+
+.profit-chart {
+  /* Palette catégorielle validée (daltonisme, contraste) ; le tableau compense le contraste. */
+  --series-revenue: #257de0;
+  --series-cost: #f47230;
+  --series-profit: #00b894;
+}
+
+.series-revenue {
+  fill: var(--series-revenue);
+  background: var(--series-revenue);
+}
+
+.series-cost {
+  fill: var(--series-cost);
+  background: var(--series-cost);
+}
+
+.series-profit {
+  fill: var(--series-profit);
+  background: var(--series-profit);
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+  color: var(--color-muted);
+}
+
+.chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chart-legend__swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.profit-chart__scroll {
+  overflow-x: auto;
+}
+
+.profit-chart__canvas {
+  position: relative; /* repère de l'infobulle */
+}
+
+.profit-chart svg {
+  display: block;
+  overflow: visible;
+}
+
+.chart-grid {
+  stroke: #ede4dc;
+  stroke-width: 1;
+}
+
+.chart-baseline {
+  stroke: #c9bcb2;
+  stroke-width: 1;
+}
+
+.chart-tick {
+  font-size: 12px;
+  fill: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-label {
+  font-size: 12px;
+  fill: var(--color-text);
+}
+
+.chart-hit {
+  fill: transparent;
+  cursor: default;
+  outline: none;
+}
+
+.chart-hit:focus-visible {
+  stroke: var(--color-primary);
+  stroke-width: 2;
+}
+
+.chart-group--dimmed path {
+  opacity: 0.35;
+}
+
+.chart-tooltip {
+  position: absolute;
+  width: 240px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
+  font-size: 0.85rem;
+}
+
+.chart-tooltip__title {
+  margin-bottom: 6px;
+  color: var(--color-muted);
+  font-weight: 600;
+}
+
+.chart-tooltip__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+}
+
+.chart-tooltip__row strong {
+  color: var(--color-text);
+}
+
+/* Clé de ligne : un court trait de la couleur de la série. */
+.chart-tooltip__key {
+  flex-shrink: 0;
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.chart-table {
+  margin-top: 16px;
+}
+
+.chart-card + .step-hint {
+  margin-top: 12px;
+}
+
+.chart-table summary {
+  cursor: pointer;
+  color: var(--color-primary-dark);
+  font-weight: 600;
+}
+
+.chart-table table {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.chart-table th,
+.chart-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-table th[scope="row"],
+.chart-table thead th:first-child {
+  text-align: left;
+}

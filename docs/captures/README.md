@@ -16,5 +16,8 @@ Déposez ici vos captures avec **exactement** ces noms de fichiers : elles sont 
 | `10-confirmation.png` | Page de confirmation de la commande |
 | `11-order-db.png` | Résultat d'une requête SQL sur la table `orders` (conteneur `order-db`) |
 | `12-commande-refusee.png` | Une commande refusée par l'Order Service, avec son message |
+| `13-admin-produits.png` | Espace administration : produits avec le nombre d'unités vendues |
+| `14-admin-rentabilite.png` | Espace administration : histogramme ventes / dépenses / bénéfice |
+| `15-admin-db.png` | Résultat d'une requête SQL sur la table `sale_lines` (conteneur `admin-db`) |
 
 Raccourci Windows pour une capture de zone : **Win + Maj + S**, puis collez-la dans Paint et enregistrez en PNG.

@@ -1,6 +1,6 @@
 # Démarre les composants serveur de FoodRush :
 #   catalog-db + catalog-service, order-db + order-service, payment-db + payment-service,
-#   Redis (bus d'événements) et Envoy (proxy gRPC-Web).
+#   admin-db + admin-service, Redis (bus d'événements) et Envoy (proxy gRPC-Web).
 # Utilisation (depuis le dossier infrastructure/) :  docker compose up -d --build
 #
 # Les variables ${...} sont lues dans le fichier infrastructure/.env (copie de .env.example).
@@ -147,6 +147,52 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # --- Admin Service et sa base : ventes, dépenses et bénéfices par produit -------
+  admin-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${ADMIN_DB_USER:?Copiez .env.example en .env}
+      POSTGRES_PASSWORD: ${ADMIN_DB_PASSWORD:?Copiez .env.example en .env}
+      POSTGRES_DB: ${ADMIN_DB_NAME:?Copiez .env.example en .env}
+    ports:
+      - "5435:5432"
+    volumes:
+      - admin-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  admin-service:
+    build: ../services/admin-service
+    environment:
+      POSTGRES_USER: ${ADMIN_DB_USER}
+      POSTGRES_PASSWORD: ${ADMIN_DB_PASSWORD}
+      POSTGRES_DB: ${ADMIN_DB_NAME}
+      POSTGRES_HOST: admin-db
+      POSTGRES_PORT: "5432"
+      GRPC_PORT: "50054"
+      CATALOG_GRPC_ADDRESS: catalog-service:50051   # la carte (noms, images, prix)
+      ORDER_GRPC_ADDRESS: order-service:50052       # le contenu des commandes payées
+      REDIS_HOST: redis                             # événements order.paid
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    ports:
+      - "8003:8003"     # FastAPI : /health
+      - "50054:50054"   # gRPC natif
+    depends_on:
+      admin-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      catalog-service:
+        condition: service_started
+      order-service:
+        condition: service_started
+    restart: unless-stopped
+
   # --- Envoy : traduit le gRPC-Web du navigateur en gRPC -----------------------
   envoy:
     image: envoyproxy/envoy:v1.34-latest
@@ -159,10 +205,12 @@ services:
       - catalog-service
       - order-service
       - payment-service
+      - admin-service
     restart: unless-stopped
 
 volumes:
   postgres-data:      # base du Catalogue
   order-db-data:      # base des commandes
   payment-db-data:    # base des paiements
+  admin-db-data:      # base de l'administration (coûts et ventes)
   redis-data:         # événements

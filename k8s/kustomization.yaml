@@ -2,6 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: foodrush
 resources:
+  - admin-db.yaml
+  - admin-service.yaml
   - catalog-db.yaml
   - catalog-service.yaml
   - envoy.yaml
@@ -16,6 +18,8 @@ resources:
 # Les manifests utilisent des noms courts (foodrush/...) ; kubectl les remplace par
 # les images publiées sur Docker Hub. Remplacez "rayanederridj" par votre compte.
 images:
+  - name: foodrush/admin-service
+    newName: rayanederridj/foodrush-admin-service
   - name: foodrush/catalog-service
     newName: rayanederridj/foodrush-catalog-service
   - name: foodrush/order-service

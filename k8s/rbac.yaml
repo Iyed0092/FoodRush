@@ -25,6 +25,12 @@ automountServiceAccountToken: false
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  name: admin-service
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
   name: envoy
 automountServiceAccountToken: false
 ---
@@ -50,6 +56,12 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: payment-db
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admin-db
 automountServiceAccountToken: false
 ---
 apiVersion: v1

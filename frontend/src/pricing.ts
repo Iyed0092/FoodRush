@@ -14,6 +14,12 @@ export function formatPrice(cents: number): string {
   return priceFormatter.format(cents / 100);
 }
 
+// Marge d'un produit : "72,6 %", ou "—" s'il n'a jamais été vendu.
+export function formatMargin(product: { revenueCents: number; marginPercent: number }): string {
+  if (product.revenueCents === 0) return "—";
+  return `${product.marginPercent.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %`;
+}
+
 // "30 g", "330 ml", "1 pièce"
 export function formatPortion(quantity: number, unit: string): string {
   if (unit === "piece") return `${quantity} pièce${quantity > 1 ? "s" : ""}`;

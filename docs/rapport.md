@@ -5,7 +5,8 @@
 | Version | Contenu |
 |---|---|
 | 1 | Catalog Service (3 catégories, 9 produits) et deux pages React : catégories et catalogue |
-| **2** | Catalogue enrichi (9 catégories, 29 produits, sauces, extras, boissons), parcours de personnalisation en 6 étapes, commande à plusieurs produits, **Order Service** (second microservice, sa propre base, prix figés côté serveur) |
+| 2 | Catalogue enrichi (9 catégories, 29 produits, sauces, extras, boissons), parcours de personnalisation en 6 étapes, commande à plusieurs produits, **Order Service** (second microservice, sa propre base, prix figés côté serveur) |
+| Suite | Payment Service, événements Redis et Kubernetes (décrits dans le README) ; **Admin Service** : ventes, dépenses et bénéfice par produit (section N) |
 
 ---
 
@@ -31,7 +32,7 @@ L'application est un **système distribué** : plusieurs programmes indépendant
 | Évolution des bases | Migrations Alembic ; une base existante est mise à jour sans perte ni écrasement |
 | Tests | 27 tests (Catalog) + 24 tests (Order), tous exécutés avec succès, plus un parcours navigateur automatisé |
 
-Réalisés depuis la version 2 et décrits dans le [README](../README.md) : paiement par carte simulé, relié aux commandes par événements Redis (Payment Service) et déploiement Kubernetes avec Istio.
+Réalisés depuis la version 2 et décrits dans le [README](../README.md) : paiement par carte simulé, relié aux commandes par événements Redis (Payment Service) et déploiement Kubernetes avec Istio. L'**Admin Service** (espace administration) est décrit en [section N](#n-ladmin-service).
 
 Ne sont **pas** réalisés : comptes clients, authentification, menus (formules), déploiement cloud.
 
@@ -911,6 +912,16 @@ Déposez vos captures dans `docs/captures/` avec les noms indiqués, puis **reti
 12. **Commande refusée** (message d'erreur affiché) : `12-commande-refusee.png`
     <!-- ![Commande refusée](captures/12-commande-refusee.png) -->
 
+### Admin Service
+
+13. **Produits vendus** (http://localhost:5173/admin, tri « Les plus vendus ») : `13-admin-produits.png`
+    <!-- ![Produits vendus](captures/13-admin-produits.png) -->
+14. **Histogramme de rentabilité**, toute la carte, tri par bénéfice : `14-admin-rentabilite.png`
+    <!-- ![Histogramme ventes, dépenses, bénéfice](captures/14-admin-rentabilite.png) -->
+15. **Ventes dans admin-db** : `15-admin-db.png`, résultat de
+    `docker compose exec admin-db psql -U foodrush_admin -d admin -c "SELECT product_id, sum(quantity), sum(revenue_cents), sum(cost_cents) FROM sale_lines GROUP BY product_id;"`
+    <!-- ![Ventes dans PostgreSQL](captures/15-admin-db.png) -->
+
 ---
 
 ## M. Limites et perspectives
@@ -939,3 +950,181 @@ Déposez vos captures dans `docs/captures/` avec les noms indiqués, puis **reti
 | **Menus (formules)** | Un produit + une boisson + un accompagnement à prix réduit ; le calcul resterait dans l'Order Service |
 | **Figer les noms** | Copier aussi les noms dans la commande, pour un ticket fidèle même si la carte change |
 | **Communication asynchrone** | Publier un événement « commande créée » (file de messages) pour la cuisine et la facturation |
+
+---
+
+## N. L'Admin Service
+
+### Le besoin
+
+Le restaurateur veut deux vues, réunies dans l'espace administration (`/admin`) :
+
+| Page | Contenu |
+|---|---|
+| **Produits** (`/admin`) | Tous les produits avec leur photo, comme dans le Catalogue, et en haut à gauche le **nombre d'unités vendues**. Tri : les plus vendus, ordre alphabétique, les plus chers, les moins chers |
+| **Rentabilité** (`/admin/rentabilite`) | Un histogramme vertical : pour chaque produit, une barre **ventes**, une barre **dépenses** et une barre **bénéfice**. Toute la carte ou une seule catégorie (pizzas, burgers…). Tri : bénéfice, ventes ou marge en % |
+
+### Pourquoi un microservice de plus
+
+Les chiffres de vente sont un **domaine** à part : ils mélangent la carte (Catalogue), les commandes (Order) et les paiements (Payment), et ajoutent une donnée que personne d'autre n'a, le **coût de revient**. Les mettre dans l'Order Service l'aurait rendu responsable de la comptabilité ; les calculer dans React aurait obligé le navigateur à lire toutes les commandes. L'Admin Service a donc, comme les autres, **sa propre base** (`admin-db`) et son contrat gRPC (`contracts/admin.proto`).
+
+```mermaid
+flowchart LR
+    R["React<br/>/admin"] -- "gRPC-Web" --> E["Envoy"]
+    E -- "/admin.AdminService/*" --> A["Admin Service<br/>gRPC : 50054"]
+    A -- "ListCategories<br/>ListProductsByCategory" --> C["Catalog Service"]
+    A -- "GetOrder" --> O["Order Service"]
+    P["Payment Service"] -- "order.paid" --> RS[("Redis<br/>payments.events")]
+    RS -- "groupe admin-service" --> A
+    A -- SQL --> AD[("admin-db")]
+```
+
+### Comment une vente est comptée
+
+```mermaid
+sequenceDiagram
+    participant P as Payment Service
+    participant R as Redis (payments.events)
+    participant A as Admin Service
+    participant O as Order Service
+    participant D as admin-db
+    P->>R: order.paid (order_id)
+    R->>A: événement (groupe admin-service)
+    A->>D: commande déjà enregistrée ?
+    alt déjà enregistrée
+        A->>R: XACK (rien d'autre)
+    else nouvelle
+        A->>O: GetOrder(order_id) en gRPC
+        O-->>A: lignes et prix figés
+        A->>D: sold_orders + sale_lines (une transaction)
+        A->>R: XACK
+    end
+```
+
+Décisions, et pourquoi :
+
+- **Événements plutôt qu'interroger l'Order Service à chaque affichage.** La page ne dépend que de `admin-db` et du Catalogue : elle s'affiche même si l'Order Service est arrêté, et elle ne relit pas toutes les commandes à chaque visite. C'est un *read model* : une copie des données organisée pour la lecture.
+- **Un consumer group à lui (`admin-service`).** Dans Redis Streams, chaque groupe reçoit **tous** les événements. L'Admin Service s'est ajouté sans modifier l'Order Service ni le Payment Service, qui ne savent même pas qu'il existe.
+- **L'événement ne contient que l'identifiant de la commande**, donc l'Admin Service lit ses lignes avec `GetOrder`. Ajouter les lignes à `order.paid` aurait obligé le Payment Service à connaître le contenu des commandes, ce qui n'est pas son rôle.
+- **Seul `order.paid` compte.** Une commande en attente ou refusée n'a rapporté aucun argent ; `payment.failed` est confirmé sans rien enregistrer.
+- **Historique.** Le groupe est créé avec l'identifiant `0` : à son premier démarrage, l'Admin Service relit les paiements déjà présents dans le stream. Les ventes passées sont donc comptées, dans la limite des 10 000 derniers événements conservés par le stream.
+- **Livraison « au moins une fois ».** Un événement peut arriver deux fois (redémarrage avant le `XACK`). La clé primaire `sold_orders.order_id` garantit qu'une commande n'est comptée qu'une fois ; le doublon est reconnu **avant** l'appel gRPC.
+- **Pannes.** Si l'Order Service ne répond pas, l'événement n'est **pas** confirmé : il est repris plus tard (`XAUTOCLAIM`), et la vente est enregistrée au retour du service. Une commande inconnue ou un événement illisible part dans `events.dead-letter`, pour ne pas bloquer les suivants.
+
+### Base de données `admin-db`
+
+```mermaid
+erDiagram
+    unit_costs {
+        varchar item_type PK "product, extra, sauce, beverage"
+        varchar item_id PK "ex. chicken-burger, cheddar"
+        int cost_cents
+    }
+    sold_orders {
+        varchar order_id PK "UUID de la commande (référence logique)"
+        timestamptz paid_at
+        timestamptz recorded_at
+    }
+    sale_lines {
+        varchar order_id PK, FK
+        int position PK
+        varchar product_id "indexé"
+        int quantity
+        int revenue_cents
+        int cost_cents
+    }
+    sold_orders ||--|{ sale_lines : contient
+```
+
+- **Les coûts de revient appartiennent à l'Admin Service**, pas au Catalogue : le Catalogue est lu par tous les navigateurs, et un client n'a pas à connaître la marge du restaurant. Ils sont insérés au démarrage depuis `app/cost_data.py`, avec la même règle que le Catalogue : on ajoute ce qui manque, on ne réécrit jamais une valeur existante.
+- **Le coût est figé dans la vente** (`sale_lines.cost_cents`), comme le prix est figé dans la commande (section G) : si le prix du cheddar augmente demain, le bénéfice des ventes d'hier ne change pas.
+- **`order_id` et `product_id` sont des références logiques** vers les autres services, sans clé étrangère entre bases (section B).
+
+### Les calculs
+
+| Notion | Calcul |
+|---|---|
+| Unités vendues | Somme des quantités des lignes payées |
+| Ventes (chiffre d'affaires) | Total de chaque ligne, **options comprises** (extras, sauces, boisson) |
+| Dépenses | (coût du produit + coûts des extras × portions + coûts des sauces × portions + coût de la boisson) × quantité |
+| Bénéfice | Ventes − dépenses |
+| Marge | Bénéfice ÷ ventes × 100, arrondie à 0,1 ; « — » si rien n'est vendu |
+
+Exemple vérifié par les tests : 2 Chicken Burgers avec 2 portions de cheddar, 2 de mayonnaise et un cola rapportent 27,20 € et coûtent 7,44 €, soit 19,76 € de bénéfice.
+
+- **Les options sont comptées dans les ventes du produit.** Un burger vendu avec bacon et boisson a réellement rapporté ce montant ; sans les options, le chiffre d'affaires de l'histogramme ne correspondrait plus aux paiements reçus.
+- **Les coûts de revient sont des hypothèses** (25 à 35 % du prix de vente, ordre de grandeur courant en restauration rapide), pas des prix fournisseurs. Un article sans coût connu, par exemple un produit ajouté au Catalogue plus tard, est estimé à 35 % de son prix (`DEFAULT_COST_RATIO`) : la page reste juste à peu près, au lieu d'afficher une marge de 100 %.
+- **Tout est en centimes entiers**, comme dans les autres services. Les montants restent en `int32` dans le contrat : un `int64` deviendrait un `bigint` côté TypeScript, plus lourd à manipuler, et 21 millions d'euros suffisent largement.
+
+### Le contrat `admin.proto`
+
+```proto
+service AdminService {
+  rpc ListProductStats(ListProductStatsRequest) returns (ListProductStatsResponse);
+}
+
+message ListProductStatsRequest {
+  catalog.Category category = 1;  // CATEGORY_UNSPECIFIED = toute la carte
+  ProductSort sort = 2;           // MOST_SOLD, NAME, PRICE_DESC, PRICE_ASC, MOST_PROFIT, MOST_REVENUE, BEST_MARGIN
+}
+```
+
+- **Une seule méthode pour les deux pages** : elles affichent la même liste de produits avec leurs chiffres ; seuls le filtre et le tri changent.
+- **Le tri est fait par le serveur.** Il est ainsi testé une fois en Python et identique pour tout client. L'ordre alphabétique ignore les accents (« Bánh mì » se range avec les B).
+- **`catalog.Category` est réutilisé** (`import "catalog.proto"`) plutôt que recopié : une nouvelle catégorie du Catalogue est comprise par l'Admin Service sans changer son contrat.
+- **Erreurs** : tri inconnu → `INVALID_ARGUMENT` ; Catalogue ou `admin-db` indisponible → `UNAVAILABLE`, que la page affiche par un message clair.
+
+### L'histogramme
+
+Le graphique est dessiné en **SVG**, sans bibliothèque : 3 barres verticales par produit, sur un seul axe en euros, ce qui reste simple à écrire et ne grossit pas le frontend.
+
+- **Couleurs** : bleu (ventes), orange (dépenses) et vert (bénéfice), vérifiées avec un outil de contrôle des palettes pour les daltonismes courants. Le contraste de l'orange et du vert avec le fond est un peu faible ; c'est pourquoi les valeurs ne reposent jamais sur la couleur seule.
+- **Lisibilité** : une légende, une infobulle au survol **et au clavier** (touche Tab) avec les trois montants et la marge, une **vue tableau** sous le graphique, et un défilement horizontal quand toute la carte est affichée (29 produits).
+- **Pendant un changement de filtre**, l'ancien graphique reste affiché en grisé jusqu'à l'arrivée des nouveaux chiffres, au lieu de clignoter.
+
+### Docker et Kubernetes
+
+Comme pour les autres services :
+
+| Élément | Fichier |
+|---|---|
+| Conteneurs `admin-db` (port hôte 5435) et `admin-service` (8003, 50054) | `infrastructure/docker-compose.yml` |
+| Route `/admin.AdminService/` vers `admin-service:50054` | `infrastructure/envoy.yaml` |
+| StatefulSet `admin-db`, Deployment et Service `admin-service` (non-root, système de fichiers en lecture seule, sondes `/health`) | `k8s/admin-db.yaml`, `k8s/admin-service.yaml` |
+| ServiceAccounts sans droit ni jeton | `k8s/rbac.yaml` |
+| NetworkPolicy : l'Admin Service n'est joignable que par Envoy, `admin-db` que par l'Admin Service ; l'Admin Service a le droit d'appeler le Catalogue, l'Order Service et Redis | `k8s/network-policies.yaml` |
+| Identifiants `ADMIN_DB_*` dans le Secret | `k8s/.env.k8s.example` |
+
+### Tests (exécutés)
+
+`docker compose exec admin-service pytest -v` : **35 tests**.
+
+| Fichier | Ce qui est vérifié |
+|---|---|
+| `test_admin_rules.py` | Coût d'un burger entièrement personnalisé (7,44 €) ; produit sans option ; article inconnu estimé à 35 % ; marge ; les 7 tris ; produits non vendus en dernier au tri par marge ; tri gRPC inconnu refusé |
+| `test_sales_db.py` | Vraie base : ventes et coûts enregistrés ; un événement reçu deux fois compté une fois ; fusion carte + ventes et totaux ; une vente garde son coût si le coût change ; relancer le seed n'ajoute ni ne réécrit rien |
+| `test_events.py` | Vrai Redis : `order.paid` enregistré ; `payment.failed` ignoré ; doublon sans second appel gRPC ; Order Service arrêté → événement gardé en attente, puis enregistré à son retour ; commande inconnue et événement illisible → `events.dead-letter` |
+| `test_grpc.py` | Vrai serveur gRPC et vrai Catalogue : 29 produits avec photo et totaux cohérents ; filtre Pizzas ; tris ; tri inconnu → `INVALID_ARGUMENT` ; une vente apparaît dans les chiffres ; chaque article réel du Catalogue a un coût de revient |
+
+Résultats obtenus :
+
+```
+admin-service   : 35 passed
+alembic check   : No new upgrade operations detected.
+catalog / order / payment : 27 / 34 / 41 passed (inchangés)
+```
+
+Vérifié aussi, de bout en bout avec les vrais services Docker : une commande de 2 Chicken Burgers payée avec la carte de test 4242 fait passer le produit de +2 unités vendues, +27,20 € de ventes et +7,44 € de dépenses sur la page. Dans un navigateur (Edge sans interface, Playwright) : badge des ventes, les 4 tris de la page Produits, filtre Pizzas, tris de l'histogramme, infobulle à la souris et au clavier, vue tableau, affichage mobile, aucune erreur dans la console. `npm run build` et `npm run lint` passent.
+
+Kubernetes : `kubectl kustomize k8s` et `kubectl kustomize k8s-istio` produisent les manifests sans erreur, et l'image tourne en utilisateur 10001 avec un système de fichiers en lecture seule. Le déploiement dans un vrai cluster minikube **n'a pas été testé**.
+
+### Limites
+
+| Limite | Explication |
+|---|---|
+| Pas d'authentification | N'importe qui peut ouvrir `/admin` et voir les bénéfices. À corriger avec les comptes (rôle administrateur vérifié par l'Admin Service, et route Envoy/Istio protégée) |
+| Coûts estimés, non modifiables | Les coûts sont des hypothèses, modifiables seulement en base ou dans `cost_data.py` (qui n'écrase pas les valeurs existantes). Une page de saisie des coûts serait l'étape suivante |
+| Historique limité | Au premier démarrage, seules les ventes encore présentes dans le stream (10 000 derniers événements) sont récupérées |
+| Appels au Catalogue | « Toute la carte » appelle le Catalogue une fois par catégorie (10 appels). Acceptable pour 9 catégories ; un `ListProducts` global l'éviterait |
+| Commandes payées par catégorie | Ce total compte les commandes contenant au moins un produit de la catégorie ; une commande mixte compte dans plusieurs catégories |
+| Produit retiré de la carte | Ses ventes restent en base, mais n'apparaissent plus sur la page, qui part de la carte actuelle |

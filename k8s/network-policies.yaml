@@ -59,6 +59,9 @@ spec:
         - podSelector:
             matchLabels:
               app: order-service
+        - podSelector:
+            matchLabels:
+              app: admin-service
       ports:
         - port: 50051
 ---
@@ -76,6 +79,9 @@ spec:
         - podSelector:
             matchLabels:
               app: envoy
+        - podSelector:
+            matchLabels:
+              app: admin-service # GetOrder : le contenu des commandes payées
       ports:
         - port: 50052
 ---
@@ -95,6 +101,23 @@ spec:
               app: envoy
       ports:
         - port: 50053
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: admin-service
+spec:
+  podSelector:
+    matchLabels:
+      app: admin-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: envoy
+      ports:
+        - port: 50054
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -150,6 +173,23 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: admin-db
+spec:
+  podSelector:
+    matchLabels:
+      app: admin-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: admin-service
+      ports:
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: redis
 spec:
   podSelector:
@@ -164,5 +204,8 @@ spec:
         - podSelector:
             matchLabels:
               app: payment-service
+        - podSelector:
+            matchLabels:
+              app: admin-service
       ports:
         - port: 6379

@@ -1,8 +1,8 @@
 """
 Bus d'événements : Redis Streams.
 
-Ce fichier ne connaît pas le métier. Il est identique dans l'Order Service et le
-Payment Service (chaque microservice reste autonome, sans bibliothèque partagée).
+Ce fichier ne connaît pas le métier. Il est identique dans l'Order, le Payment et
+l'Admin Service (chaque microservice reste autonome, sans bibliothèque partagée).
 
 Pourquoi Streams et pas Pub/Sub ? Pub/Sub oublie un message si personne n'écoute.
 Un stream le CONSERVE, et un "consumer group" retient ce qui a été traité :
