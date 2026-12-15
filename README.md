@@ -1,4 +1,4 @@
-# FoodRush 🍔🍕🌯
+# FoodRush
 
 Plateforme de restauration rapide — projet universitaire de **programmation distribuée**.
 
