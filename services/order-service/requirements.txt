@@ -13,5 +13,8 @@ grpcio==1.86.0
 grpcio-tools==1.86.0
 protobuf==7.36.2
 
+# Bus d'événements (Redis Streams)
+redis==7.4.1
+
 # Tests
 pytest==9.2.0

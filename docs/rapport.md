@@ -31,7 +31,9 @@ L'application est un **système distribué** : plusieurs programmes indépendant
 | Évolution des bases | Migrations Alembic ; une base existante est mise à jour sans perte ni écrasement |
 | Tests | 27 tests (Catalog) + 24 tests (Order), tous exécutés avec succès, plus un parcours navigateur automatisé |
 
-Ne sont **pas** réalisés : paiement (Payment Service), comptes clients, authentification, menus (formules), déploiement Kubernetes.
+Réalisés depuis la version 2 et décrits dans le [README](../README.md) : paiement par carte simulé, relié aux commandes par événements Redis (Payment Service) et déploiement Kubernetes avec Istio.
+
+Ne sont **pas** réalisés : comptes clients, authentification, menus (formules), déploiement cloud.
 
 ---
 
@@ -352,7 +354,9 @@ classDiagram
         }
         class OrderStatus {
             <<enumeration>>
-            PENDING_PAYMENT
+            AWAITING_PAYMENT
+            PAID
+            PAYMENT_FAILED
         }
     }
     ItemRequest *-- OptionChoice
@@ -368,7 +372,7 @@ classDiagram
 - **Ce que la commande enregistre** (`Selected…`, `OrderItem`, `Order`) contient les mêmes choix, **complétés** par le prix unitaire lu dans le Catalogue au moment de la commande (`unit_price_cents`) : c'est le *snapshot* (section G).
 - **`OrderItem` n'a pas d'attribut `quantity`.** Le nombre de produits identiques est `base_product.quantity`, comme demandé. Une seconde quantité créerait une ambiguïté : laquelle multiplie le prix ?
 - **La quantité d'une sauce ou d'un extra est par produit.** « 2 × Chicken Burger avec Mayonnaise × 2 » signifie 2 burgers, chacun avec 2 portions de mayonnaise.
-- **`OrderStatus`** est une énumération (`str`, `Enum`) avec une seule valeur aujourd'hui : `PENDING_PAYMENT` (commande validée, en attente de paiement). Le Payment Service ajoutera `PAID`, etc. Un statut libre en texte laisserait passer des fautes de frappe.
+- **`OrderStatus`** est une énumération (`str`, `Enum`) à trois valeurs : `AWAITING_PAYMENT` (commande validée, en attente de paiement), `PAID` et `PAYMENT_FAILED` (résultat annoncé par le Payment Service). Un statut libre en texte laisserait passer des fautes de frappe.
 - **`created_at`** est une date avec fuseau horaire (UTC), transmise en ISO 8601 dans le message gRPC.
 
 ---
@@ -487,7 +491,7 @@ erDiagram
     order_items ||--o| order_item_beverages : ""
     orders {
         varchar id PK "UUID"
-        varchar status "PENDING_PAYMENT"
+        varchar status "AWAITING_PAYMENT"
         int total_price_cents
         timestamptz created_at
     }
@@ -915,7 +919,7 @@ Déposez vos captures dans `docs/captures/` avec les noms indiqués, puis **reti
 
 | Limite | Explication |
 |---|---|
-| Pas de paiement, de compte client ni d'authentification | Hors périmètre demandé. Les commandes restent `PENDING_PAYMENT` et n'appartiennent à personne : quiconque connaît l'UUID d'une commande peut la relire |
+| Pas de compte client ni d'authentification | Hors périmètre demandé. Les commandes n'appartiennent à personne : quiconque connaît l'UUID d'une commande peut la relire |
 | Les noms ne sont pas figés dans la commande | Seuls les **prix** sont copiés. La page de confirmation affiche les noms **actuels** du Catalogue ; un produit renommé apparaîtrait sous son nouveau nom dans une ancienne commande. Évolution simple : ajouter une colonne `name` aux tables de commande |
 | Le panier peut afficher un prix périmé | Le panier garde les données du Catalogue au moment de l'ajout. Si un prix change entre-temps, le total **estimé** est faux, mais le total **réel** (serveur) est juste |
 | Le seed recrée une association supprimée à la main | Le seed ajoute tout ce qui manque. Retirer durablement une sauce d'un produit demande aussi de la retirer de `demo_data.py` |
@@ -931,9 +935,7 @@ Déposez vos captures dans `docs/captures/` avec les noms indiqués, puis **reti
 
 | Prochaine étape | Idée |
 |---|---|
-| **Payment Service** | Troisième microservice : `PayOrder(order_id)`, puis passage de la commande à `PAID` (nouvelle valeur d'`OrderStatus`, ajout compatible au contrat) |
 | **Comptes clients** | Rattacher une commande à un client authentifié ; `ListMyOrders` |
 | **Menus (formules)** | Un produit + une boisson + un accompagnement à prix réduit ; le calcul resterait dans l'Order Service |
 | **Figer les noms** | Copier aussi les noms dans la commande, pour un ticket fidèle même si la carte change |
 | **Communication asynchrone** | Publier un événement « commande créée » (file de messages) pour la cuisine et la facturation |
-| **Kubernetes** | Chaque service a déjà son `Dockerfile`, ses variables d'environnement et une route `/health` utilisable comme sonde |

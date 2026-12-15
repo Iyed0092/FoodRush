@@ -10,9 +10,13 @@ DESCRIPTOR: _descriptor.FileDescriptor
 class OrderStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     ORDER_STATUS_UNSPECIFIED: _ClassVar[OrderStatus]
-    PENDING_PAYMENT: _ClassVar[OrderStatus]
+    AWAITING_PAYMENT: _ClassVar[OrderStatus]
+    PAID: _ClassVar[OrderStatus]
+    PAYMENT_FAILED: _ClassVar[OrderStatus]
 ORDER_STATUS_UNSPECIFIED: OrderStatus
-PENDING_PAYMENT: OrderStatus
+AWAITING_PAYMENT: OrderStatus
+PAID: OrderStatus
+PAYMENT_FAILED: OrderStatus
 
 class OptionChoice(_message.Message):
     __slots__ = ("id", "quantity")

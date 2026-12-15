@@ -232,11 +232,23 @@ export enum OrderStatus {
      */
     ORDER_STATUS_UNSPECIFIED = 0,
     /**
-     * validée et enregistrée, en attente du futur Payment Service
+     * validée et enregistrée, le client doit la payer
      *
-     * @generated from protobuf enum value: PENDING_PAYMENT = 1;
+     * @generated from protobuf enum value: AWAITING_PAYMENT = 1;
      */
-    PENDING_PAYMENT = 1
+    AWAITING_PAYMENT = 1,
+    /**
+     * événement "order.paid" reçu
+     *
+     * @generated from protobuf enum value: PAID = 2;
+     */
+    PAID = 2,
+    /**
+     * événement "payment.failed" reçu (le client peut réessayer)
+     *
+     * @generated from protobuf enum value: PAYMENT_FAILED = 3;
+     */
+    PAYMENT_FAILED = 3
 }
 // @generated message type with reflection information, may provide speed optimized methods
 class OptionChoice$Type extends MessageType<OptionChoice> {

@@ -14,6 +14,7 @@ Catalogue : ce sont des références logiques, pas des clés étrangères SQL.
 
 from datetime import datetime
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,7 +22,9 @@ MAX_ITEM_QUANTITY = 20  # nombre maximal de produits identiques dans une même l
 
 
 class OrderStatus(str, Enum):
-    PENDING_PAYMENT = "PENDING_PAYMENT"  # validée et enregistrée, en attente du paiement
+    AWAITING_PAYMENT = "AWAITING_PAYMENT"  # validée et enregistrée, le client doit la payer
+    PAID = "PAID"
+    PAYMENT_FAILED = "PAYMENT_FAILED"  # le client peut réessayer
 
 
 # --- Ce que le client demande ------------------------------------------------
@@ -39,6 +42,15 @@ class ItemRequest(BaseModel):
     extras: list[OptionChoice] = Field(default_factory=list)
     sauces: list[OptionChoice] = Field(default_factory=list)
     beverage: OptionChoice | None = None
+
+
+# --- Ce que le Payment Service annonce (événements Redis) ------------------------
+
+
+class PaymentEvent(BaseModel):
+    event_id: str
+    event_type: Literal["order.paid", "payment.failed"]
+    order_id: str
 
 
 # --- Ce que la commande enregistre ---------------------------------------------

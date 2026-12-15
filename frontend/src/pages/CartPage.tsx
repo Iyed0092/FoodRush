@@ -1,5 +1,6 @@
 // Étape 7 : la commande en cours. Le client peut modifier ou retirer chaque
-// produit personnalisé, puis valider : la commande est envoyée à l'Order Service.
+// produit personnalisé, puis valider : la commande est envoyée à
+// l'Order Service, puis réglée sur la page de paiement.
 
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -27,7 +28,7 @@ export default function CartPage() {
     try {
       const order = await createOrder(items.map(toOrderItemRequest));
       clear();
-      navigate(`/commandes/${order.id}`);
+      navigate(`/commandes/${order.id}/paiement`);
     } catch (reason) {
       setError(orderErrorMessage(reason));
       setSubmitting(false);
@@ -79,7 +80,7 @@ export default function CartPage() {
             <p className="step-hint">Le prix définitif est calculé par le serveur à partir des prix du Catalogue.</p>
             {error && <p className="status-message status-message--error">{error}</p>}
             <button type="button" className="btn btn--primary btn--block" disabled={submitting} onClick={submitOrder}>
-              {submitting ? "Envoi en cours…" : "Valider la commande"}
+              {submitting ? "Envoi en cours…" : "Valider et payer"}
             </button>
           </aside>
         </div>

@@ -1,5 +1,6 @@
 # Démarre les composants serveur de FoodRush :
-#   catalog-db + catalog-service, order-db + order-service, et Envoy (proxy gRPC-Web).
+#   catalog-db + catalog-service, order-db + order-service, payment-db + payment-service,
+#   Redis (bus d'événements) et Envoy (proxy gRPC-Web).
 # Utilisation (depuis le dossier infrastructure/) :  docker compose up -d --build
 #
 # Les variables ${...} sont lues dans le fichier infrastructure/.env (copie de .env.example).
@@ -73,6 +74,9 @@ services:
       POSTGRES_PORT: "5432"
       GRPC_PORT: "50052"
       CATALOG_GRPC_ADDRESS: catalog-service:50051   # appels gRPC vers le Catalogue
+      REDIS_HOST: redis                             # événements (voir app/events.py)
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     ports:
       - "8001:8001"     # FastAPI : /health
       - "50052:50052"   # gRPC natif
@@ -81,6 +85,66 @@ services:
         condition: service_healthy
       catalog-service:
         condition: service_started
+    restart: unless-stopped
+
+  # --- Redis : bus d'événements entre Order Service et Payment Service ---------
+  redis:
+    image: redis:7.4-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Copiez .env.example en .env}
+    # appendonly : les événements sont aussi écrits sur disque (conservés après un redémarrage).
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # --- Payment Service et sa base -----------------------------------------------
+  payment-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${PAYMENT_DB_USER:?Copiez .env.example en .env}
+      POSTGRES_PASSWORD: ${PAYMENT_DB_PASSWORD:?Copiez .env.example en .env}
+      POSTGRES_DB: ${PAYMENT_DB_NAME:?Copiez .env.example en .env}
+    ports:
+      - "5434:5432"
+    volumes:
+      - payment-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  payment-service:
+    build: ../services/payment-service
+    environment:
+      POSTGRES_USER: ${PAYMENT_DB_USER}
+      POSTGRES_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      POSTGRES_DB: ${PAYMENT_DB_NAME}
+      POSTGRES_HOST: payment-db
+      POSTGRES_PORT: "5432"
+      GRPC_PORT: "50053"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      PAYMENT_LIMIT_CENTS: "50000"   # au-dessus de 500 €, le paiement est refusé
+      PAYMENT_DELAY_SECONDS: "2"     # réponse simulée de la banque, pour voir « traitement en cours »
+    ports:
+      - "8002:8002"     # FastAPI : /health
+      - "50053:50053"   # gRPC natif
+    depends_on:
+      payment-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
 
   # --- Envoy : traduit le gRPC-Web du navigateur en gRPC -----------------------
@@ -94,8 +158,11 @@ services:
     depends_on:
       - catalog-service
       - order-service
+      - payment-service
     restart: unless-stopped
 
 volumes:
   postgres-data:      # base du Catalogue
   order-db-data:      # base des commandes
+  payment-db-data:    # base des paiements
+  redis-data:         # événements

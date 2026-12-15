@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "proto": "protoc --ts_out src/generated --ts_opt optimize_code_size --proto_path ../contracts ../contracts/catalog.proto ../contracts/order.proto"
+    "proto": "protoc --ts_out src/generated --ts_opt optimize_code_size --proto_path ../contracts ../contracts/catalog.proto ../contracts/order.proto ../contracts/payment.proto"
   },
   "dependencies": {
     "@protobuf-ts/grpcweb-transport": "^2.11.1",

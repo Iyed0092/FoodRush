@@ -40,7 +40,7 @@ def test_order_with_several_customized_products_is_persisted(catalog, created_or
 
     # (850 + 100 + 2×50 + 30 + 250) × 2  +  850
     assert order.total_price_cents == 2660 + 850
-    assert order.status is OrderStatus.PENDING_PAYMENT
+    assert order.status is OrderStatus.AWAITING_PAYMENT
 
     # Tout est relu à l'identique : lignes, ingrédients retirés, options, prix figés, date.
     assert read_order(order.id) == order

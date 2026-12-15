@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: foodrush
+  labels:
+    app.kubernetes.io/part-of: foodrush
+    istio-injection: enabled # sans effet si Istio n'est pas installé

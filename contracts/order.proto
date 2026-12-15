@@ -70,7 +70,9 @@ message OrderItem {
 
 enum OrderStatus {
   ORDER_STATUS_UNSPECIFIED = 0;
-  PENDING_PAYMENT = 1;   // validée et enregistrée, en attente du futur Payment Service
+  AWAITING_PAYMENT = 1;  // validée et enregistrée, le client doit la payer
+  PAID = 2;              // événement "order.paid" reçu
+  PAYMENT_FAILED = 3;    // événement "payment.failed" reçu (le client peut réessayer)
 }
 
 message Order {

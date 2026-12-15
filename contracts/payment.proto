@@ -1,0 +1,61 @@
+// Contrat gRPC du Payment Service de FoodRush.
+//
+// Le paiement est CRÉÉ par l'événement "order.created" reçu sur Redis (statut PENDING),
+// puis réglé par le client avec SubmitPayment. Le résultat repart vers l'Order Service
+// par événement (voir README, « Événements »).
+// Paiement SIMULÉ : seules des cartes de test sont acceptées.
+// Si vous modifiez ce fichier, régénérez le code Python ET TypeScript (voir README).
+
+syntax = "proto3";
+
+package payment;
+
+enum PaymentStatus {
+  PAYMENT_STATUS_UNSPECIFIED = 0;
+  SUCCEEDED = 1;
+  FAILED = 2;    // refus définitif (montant au-dessus du plafond)
+  PENDING = 3;   // à payer ; failure_reason est rempli si une carte vient d'être refusée
+}
+
+message Payment {
+  string id = 1;
+  string order_id = 2;
+  int32 amount_cents = 3;
+  PaymentStatus status = 4;
+  string failure_reason = 5;   // raison du dernier refus, vide sinon
+  string created_at = 6;       // date ISO 8601 (UTC)
+  string card_brand = 7;       // dernière carte utilisée : "Visa" ou "Mastercard" (vide si aucune)
+  string card_last4 = 8;       // ses 4 derniers chiffres
+}
+
+message GetPaymentByOrderRequest {
+  string order_id = 1;
+}
+
+message GetPaymentByOrderResponse {
+  Payment payment = 1;
+}
+
+// Le numéro et le CVV ne sont ni enregistrés, ni journalisés, ni publiés.
+// Pas de montant ici : il vient de la commande, jamais du navigateur.
+message SubmitPaymentRequest {
+  string order_id = 1;
+  string card_holder = 2;
+  string card_number = 3;   // espaces acceptés
+  int32 expiry_month = 4;   // 1 à 12
+  int32 expiry_year = 5;    // 4 chiffres
+  string cvv = 6;
+}
+
+message SubmitPaymentResponse {
+  Payment payment = 1;
+}
+
+service PaymentService {
+  // Erreur NOT_FOUND si la commande n'a pas (encore) de paiement.
+  rpc GetPaymentByOrder(GetPaymentByOrderRequest) returns (GetPaymentByOrderResponse);
+  // Une carte refusée n'est pas une erreur gRPC : la réponse contient le statut et la raison.
+  // Erreur INVALID_ARGUMENT si la saisie est invalide (le message explique pourquoi),
+  // NOT_FOUND si le paiement n'existe pas, FAILED_PRECONDITION s'il n'est plus PENDING.
+  rpc SubmitPayment(SubmitPaymentRequest) returns (SubmitPaymentResponse);
+}

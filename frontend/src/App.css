@@ -755,6 +755,119 @@
   font-size: 0.85rem;
 }
 
+.payment-status {
+  display: inline-block;
+  padding: 10px 16px;
+  border-radius: 14px;
+  font-weight: 600;
+}
+
+.payment-status.payment-status--pending {
+  background: #fff6e0;
+  color: #8a5300;
+}
+
+.payment-status.payment-status--paid {
+  background: #e8f7ee;
+  color: #17693a;
+}
+
+.payment-status.payment-status--failed {
+  background: #fff0ed;
+  color: #b42318;
+}
+
+/* ---------- Page 5 : paiement ---------- */
+
+.payment-main {
+  display: grid;
+  gap: 16px;
+}
+
+.payment-main .payment-status {
+  margin: 0;
+}
+
+.card-form {
+  display: grid;
+  gap: 16px;
+  padding: 22px;
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.card-form__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.card-field {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+
+.card-field label {
+  font-weight: 600;
+}
+
+.card-field input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: white;
+  color: var(--color-text);
+  font: inherit;
+}
+
+.card-field input:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.card-field input[aria-invalid="true"] {
+  border-color: #b42318;
+}
+
+.card-field__error {
+  color: #b42318;
+  font-size: 0.9rem;
+}
+
+.demo-box {
+  padding: 18px 22px;
+  border: 1px dashed var(--color-primary);
+  border-radius: var(--radius);
+  background: var(--color-primary-soft);
+}
+
+.demo-box h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.demo-box p,
+.demo-box ul {
+  margin: 8px 0 0;
+}
+
+.payment-lines {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.payment-lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 /* ---------- Mobile ---------- */
 
 @media (max-width: 640px) {

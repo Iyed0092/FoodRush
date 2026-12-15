@@ -8,6 +8,7 @@ import { RpcError } from "@protobuf-ts/runtime-rpc";
 import { OrderServiceClient } from "../generated/order.client";
 import type { Order, OrderItemRequest } from "../types/order";
 import { ENVOY_URL } from "./catalogApi";
+import { decodeGrpcMessage } from "./grpcMessage";
 
 const client = new OrderServiceClient(new GrpcWebFetchTransport({ baseUrl: ENVOY_URL }));
 
@@ -30,14 +31,4 @@ export function orderErrorMessage(error: unknown): string {
   if (error instanceof RpcError && error.code === "NOT_FOUND") return "Cette commande n'existe pas.";
   // UNAVAILABLE : l'Order Service, le Catalogue ou une base ne répond pas.
   return "Commande impossible pour le moment : un service FoodRush ne répond pas. Le backend (Docker) est-il démarré ?";
-}
-
-// Le protocole gRPC transporte le message d'erreur dans un en-tête HTTP, encodé
-// en pourcentages ("é" devient "%C3%A9") : on le décode avant de l'afficher.
-function decodeGrpcMessage(message: string): string {
-  try {
-    return decodeURIComponent(message);
-  } catch {
-    return message;
-  }
 }

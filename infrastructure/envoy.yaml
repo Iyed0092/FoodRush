@@ -1,4 +1,4 @@
-# Envoy : proxy entre le navigateur et les microservices (Catalog et Order).
+# Envoy : proxy entre le navigateur et les microservices (Catalog, Order et Payment).
 #
 # Le navigateur ne sait pas parler gRPC "natif" (HTTP/2 avec trailers).
 # Il envoie donc du gRPC-Web (HTTP/1.1 ou HTTP/2, sans trailers).
@@ -7,6 +7,7 @@
 #
 #   Navigateur --gRPC-Web--> Envoy :8080 --gRPC (HTTP/2)--> catalog-service :50051
 #                                                         --> order-service   :50052
+#                                                         --> payment-service :50053
 
 admin:
   address:
@@ -34,12 +35,17 @@ static_resources:
                     - name: foodrush
                       domains: ["*"]
                       routes:
+                        # auto_host_rewrite : l'en-tête Host devient le nom du service appelé
+                        # (avec Istio, le sidecar s'en sert pour choisir la destination).
                         # Toutes les méthodes du service "catalog.CatalogService" vont au Catalog Service.
                         - match: { prefix: "/catalog.CatalogService/" }
-                          route: { cluster: catalog_service, timeout: 10s }
+                          route: { cluster: catalog_service, timeout: 10s, auto_host_rewrite: true }
                         # Toutes les méthodes du service "order.OrderService" vont à l'Order Service.
                         - match: { prefix: "/order.OrderService/" }
-                          route: { cluster: order_service, timeout: 10s }
+                          route: { cluster: order_service, timeout: 10s, auto_host_rewrite: true }
+                        # Paiement par carte (SubmitPayment) et consultation. Les logs ne contiennent que l'URL.
+                        - match: { prefix: "/payment.PaymentService/" }
+                          route: { cluster: payment_service, timeout: 10s, auto_host_rewrite: true }
                       # CORS : la page React (localhost:5173) appelle un autre "origin" (localhost:8080).
                       typed_per_filter_config:
                         envoy.filters.http.cors:
@@ -95,3 +101,20 @@ static_resources:
               - endpoint:
                   address:
                     socket_address: { address: order-service, port_value: 50052 }
+
+    - name: payment_service
+      type: STRICT_DNS            # "payment-service" est résolu par le DNS de Docker
+      connect_timeout: 2s
+      lb_policy: ROUND_ROBIN
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
+      load_assignment:
+        cluster_name: payment_service
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: payment-service, port_value: 50053 }

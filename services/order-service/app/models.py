@@ -5,6 +5,7 @@ Tables PostgreSQL de l'Order Service, décrites avec SQLAlchemy.
                           1──N order_item_sauces
                           1──N order_item_removed_ingredients
                           1──0..1 order_item_beverages
+  outbox_events : événements à publier sur Redis (voir events.py)
 
 Le produit de base choisi (identifiant, quantité, prix unitaire) est stocké
 directement dans order_items : pas besoin d'une table par classe Pydantic.
@@ -33,6 +34,20 @@ class OrderRow(Base):
     items: Mapped[list["OrderItemRow"]] = relationship(
         cascade="all, delete-orphan", lazy="selectin", order_by="OrderItemRow.position"
     )
+
+
+class OutboxEventRow(Base):
+    """Événement "order.created" enregistré dans la MÊME transaction que la commande,
+    puis publié sur Redis. published_at vide = pas encore publié."""
+
+    __tablename__ = "outbox_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # UUID = event_id
+    event_type: Mapped[str] = mapped_column(String(50))
+    order_id: Mapped[str] = mapped_column(String(36))
+    amount_cents: Mapped[int]
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class OrderItemRow(Base):

@@ -4,12 +4,13 @@ Plateforme de restauration rapide — projet universitaire de **programmation di
 
 Le client parcourt la carte (9 catégories, 29 produits), **personnalise** ses produits en 6 étapes (ingrédients retirés, extras, sauces, boisson, quantité), compose une **commande** de plusieurs produits, puis la valide.
 
-Deux microservices Python, chacun avec **sa propre base PostgreSQL** :
+Trois microservices Python, chacun avec **sa propre base PostgreSQL** :
 
 - **Catalog Service** : produits, recettes, sauces, extras, boissons et prix ;
-- **Order Service** : valide les commandes, lit les prix dans le Catalogue (gRPC) et les **fige** dans la commande. Le navigateur n'envoie jamais de prix.
+- **Order Service** : valide les commandes, lit les prix dans le Catalogue (gRPC) et les **fige** dans la commande. Le navigateur n'envoie jamais de prix ;
+- **Payment Service** : paiement par carte **simulé**. Il reçoit les commandes et renvoie les résultats par **événements Redis**, sans appel direct avec l'Order Service.
 
-Toute la communication se fait en **gRPC** (gRPC-Web depuis le navigateur, via **Envoy**). Aucun produit n'est écrit en dur dans React, et il n'y a aucun endpoint REST métier.
+Les appels directs se font en **gRPC** (gRPC-Web depuis le navigateur, via **Envoy**) ; les paiements passent par des **événements** (Redis Streams). Aucun produit n'est écrit en dur dans React, et il n'y a aucun endpoint REST métier.
 
 📄 Rapport de projet (architecture, choix, tests) : [docs/rapport.md](docs/rapport.md)
 
@@ -20,24 +21,256 @@ Toute la communication se fait en **gRPC** (gRPC-Web depuis le navigateur, via *
 | Frontend | React 19, TypeScript, Vite, react-router, CSS classique, protobuf-ts (client gRPC-Web) |
 | Backend | Python 3.12, FastAPI (hébergement + `/health`), grpcio, Pydantic, SQLAlchemy 2, Alembic (migrations) |
 | Bases de données | PostgreSQL 17 (une par service) |
-| Communication | gRPC + Protocol Buffers (`contracts/catalog.proto`, `contracts/order.proto`), gRPC-Web via Envoy |
-| Démarrage | Docker Compose |
+| Communication | gRPC + Protocol Buffers (`contracts/catalog.proto`, `contracts/order.proto`, `contracts/payment.proto`), gRPC-Web via Envoy |
+| Événements | Redis 7.4 (Streams, consumer groups) |
+| Démarrage | Docker Compose, ou Kubernetes (minikube) avec Istio |
 
 ## Architecture
 
+```text
+Navigateur
+    │ gRPC-Web
+    ▼
+  Envoy :8080 ──gRPC──┬─► Catalog Service :50051 ──SQL──► catalog-db
+                      │          ▲
+                      │          │ GetProduct (gRPC)
+                      ├─► Order Service :50052 ────SQL──► order-db
+                      │       │          ▲
+                      │       │ order.created
+                      │       ▼          │ order.paid / payment.failed
+                      │     Redis Streams :6379
+                      │       │          ▲
+                      │       ▼          │
+                      └─► Payment Service :50053 ──SQL──► payment-db
 ```
-Navigateur                     Docker Compose
-┌──────────────┐  gRPC-Web   ┌─────────┐  gRPC   ┌───────────────────┐  SQL  ┌────────────┐
-│ React (Vite) │ ──────────► │  Envoy  │ ──────► │  Catalog Service  │ ────► │ catalog-db │
-│    :5173     │  HTTP/1.1   │  :8080  │         │ gRPC :50051       │       │   :5432    │
-└──────────────┘             └─────────┘         │ FastAPI :8000     │       └────────────┘
-                                  │              └───────────────────┘
-                                  │                        ▲ GetProduct (gRPC)
-                                  │  gRPC        ┌───────────────────┐  SQL  ┌────────────┐
-                                  └────────────► │   Order Service   │ ────► │  order-db  │
-                                                 │ gRPC :50052       │       │   :5433    │
-                                                 │ FastAPI :8001     │       └────────────┘
-                                                 └───────────────────┘
+
+Le navigateur appelle le Payment Service (via Envoy) pour saisir la carte (`SubmitPayment`) et lire le paiement (`GetPaymentByOrder`).
+L'Order Service et le Payment Service communiquent **uniquement** par événements.
+
+## Grille de notation
+
+| Palier | Ce qui le valide | Fichiers |
+|---|---|---|
+| Microservices gRPC (bonus) | 3 services gRPC, contrats partagés | `contracts/`, `services/` |
+| Docker | Un `Dockerfile` par service, images versionnées pour Docker Hub | `services/*/Dockerfile`, `frontend/Dockerfile` |
+| Kubernetes (minikube) | Un Deployment et un Service par microservice | `k8s/*-service.yaml` |
+| 12/20 : gateway | Istio Gateway : `/grpc/` vers Envoy, le reste vers le frontend | `k8s-istio/gateway.yaml` |
+| 14/20 : deux services communiquent | Order appelle Catalog en gRPC | `services/order-service/app/catalog_client.py` |
+| 15/20 : événements Redis | Order ⇄ Payment par Redis Streams | `services/*/app/events.py`, `event_bus.py`, `k8s/redis.yaml` |
+| 16/20 : base de données | Un PostgreSQL par service, sur volume persistant | `k8s/*-db.yaml` |
+| 18/20 : sécurité | RBAC, mTLS `STRICT`, NetworkPolicy, Secrets, conteneurs non-root, scan d'images | `k8s/rbac.yaml`, `k8s-istio/mtls.yaml`, `k8s/network-policies.yaml` |
+| 20/20 : cloud | Non réalisé | – |
+
+Limite connue : `catalog-db` et `order-db` démarrent encore en root (l'image PostgreSQL passe ensuite à l'utilisateur `postgres`). `payment-db`, Redis et tous les autres conteneurs sont non-root dès le départ.
+
+## Événements
+
+| Stream | Événement | Publié par | Consommé par (groupe) | Effet |
+|---|---|---|---|---|
+| `orders.events` | `order.created` | Order Service | `payment-service` | Crée un paiement `PENDING`, sans le traiter |
+| `payments.events` | `order.paid` | Payment Service | `order-service` | `AWAITING_PAYMENT` ou `PAYMENT_FAILED` → `PAID` |
+| `payments.events` | `payment.failed` | Payment Service | `order-service` | `AWAITING_PAYMENT` → `PAYMENT_FAILED` |
+
+| Champ | Contenu |
+|---|---|
+| `event_id` | UUID de l'événement (identique s'il est republié) |
+| `event_type` | Nom de l'événement |
+| `order_id` | UUID de la commande |
+| `amount_cents` | Montant en centimes |
+| `occurred_at` | Date ISO 8601 (UTC) |
+| `reason` | Raison du refus (`payment.failed` uniquement) |
+
+```json
+{
+  "event_id": "5b0c6a3e-0f0e-4b7e-9d52-6f1b0a1f9c11",
+  "event_type": "payment.failed",
+  "order_id": "3611abee-429e-4506-9291-aed21dcd6f4a",
+  "amount_cents": "85000",
+  "occurred_at": "2026-12-14T12:40:42.950743+00:00",
+  "reason": "Montant supérieur au plafond de 500 €."
+}
+```
+
+- **Aucune donnée de carte** ne circule dans les événements.
+- **Rien n'est perdu** : chaque événement est enregistré dans la table `outbox_events` du service, dans la même transaction que la commande ou le paiement, puis publié. Si Redis est arrêté, il est publié à son retour.
+- **Doublons sans effet** : `payments.order_id` est unique, et une commande payée ne change plus de statut.
+- **Reprise** : un événement est confirmé (`XACK`) seulement après son traitement. Sinon il est repris après 10 s (`XAUTOCLAIM`). Un événement illisible va dans `events.dead-letter`.
+
+## Paiement par carte
+
+1. `CreateOrder` enregistre la commande (`AWAITING_PAYMENT`) et publie `order.created`.
+2. Le Payment Service crée un paiement `PENDING` avec le montant reçu.
+3. Sur `/commandes/<id>/paiement`, le client saisit sa carte : `SubmitPayment`. Le montant n'est **pas** envoyé par le navigateur.
+4. Le Payment Service répond, puis publie `order.paid` ou `payment.failed`.
+5. L'Order Service met la commande à jour.
+
+| Résultat | Réponse gRPC | Paiement | Commande | Nouvel essai |
+|---|---|---|---|---|
+| Saisie invalide (Luhn, date, CVV, nom) | `INVALID_ARGUMENT` | reste `PENDING` | inchangée | oui |
+| Carte refusée | OK, avec la raison | reste `PENDING` | `PAYMENT_FAILED` | oui |
+| Montant supérieur à 500 € (`PAYMENT_LIMIT_CENTS`) | OK, avec la raison | `FAILED` | `PAYMENT_FAILED` | non |
+| Accepté | OK | `SUCCEEDED` | `PAID` | non |
+| Paiement déjà réglé ou refusé définitivement | `FAILED_PRECONDITION` | inchangé | inchangée | non |
+| Paiement inexistant | `NOT_FOUND` | – | – | – |
+
+### Cartes de test
+
+| Numéro | Résultat |
+|---|---|
+| `4242 4242 4242 4242` | Visa acceptée |
+| `5555 5555 5555 4444` | Mastercard acceptée |
+| `4000 0000 0000 0002` | Visa refusée |
+
+Date future et CVV au choix. Toute autre carte est refusée, même valide : personne ne doit saisir une vraie carte.
+
+### Choix de sécurité
+
+- **Jamais conservés** : le numéro complet et le CVV n'existent qu'en mémoire, le temps de la requête. Ils ne vont ni en base, ni dans Redis, ni dans les logs, ni dans le stockage du navigateur.
+- **En base** (`payment_attempts`) : marque, 4 derniers chiffres, titulaire et date d'expiration.
+- **Logs** : Nginx et Envoy n'écrivent que l'URL, le Payment Service que la commande et le résultat. Les messages d'erreur ne répètent jamais la saisie, et les erreurs SQL masquent leurs valeurs.
+- **Nom du titulaire** : les chiffres sont refusés, pour ne pas enregistrer un numéro saisi dans le mauvais champ.
+- **Double paiement** : la ligne du paiement est verrouillée (`SELECT ... FOR UPDATE`) pendant le traitement.
+- **Vérifié par les tests** : `test_card_privacy.py` cherche le numéro et le CVV dans la base, Redis, les logs et les réponses.
+- **Limite** : entre le navigateur et la gateway, la connexion est en HTTP. Acceptable en local avec des cartes de test ; en production, il faudrait HTTPS sur la gateway. Dans le cluster, les échanges sont chiffrés par le mTLS.
+
+### Tester les événements à la main
+
+```powershell
+cd infrastructure
+# Ouvrir le client Redis dans le conteneur (le mot de passe y est déjà défini)
+docker compose exec redis sh -c 'REDISCLI_AUTH=$REDIS_PASSWORD redis-cli'
+```
+
+```text
+XADD orders.events * event_id test-1 event_type order.created order_id test-1 amount_cents 60000 occurred_at 2026-12-14T09:00:00Z
+                                          # publier une fausse commande de 600 € : un paiement PENDING est créé
+XREAD COUNT 10 STREAMS payments.events 0  # lire les résultats depuis le début, sans les consommer
+XRANGE orders.events - +                  # lister toutes les commandes publiées
+XINFO STREAM orders.events                # nombre d'événements, premier et dernier
+XINFO GROUPS orders.events                # par groupe : pending = non confirmés, lag = pas encore lus
+XPENDING orders.events payment-service    # détail des événements lus mais non confirmés
+XRANGE events.dead-letter - +             # événements illisibles mis de côté
+```
+
+Relancez le même `XADD` : aucun second paiement n'est créé. Aucun résultat n'est publié tant qu'une carte n'a pas été saisie.
+
+## Déploiement Kubernetes (minikube et Istio)
+
+```text
+Navigateur ─► Istio Gateway ─┬─ /        ─► frontend (Nginx + React)
+                             └─ /grpc/   ─► Envoy ─► catalog, order et payment
+```
+
+| Dossier | Contenu |
+|---|---|
+| `k8s/` | Application complète : services, bases, Redis, RBAC, NetworkPolicy. Fonctionne aussi sans Istio (port `30080`) |
+| `k8s-istio/` | `k8s/`, plus l'Istio Gateway et le mTLS `STRICT` |
+
+> **Antivirus Avast** : son analyse HTTPS remplace les certificats, ce qui bloque `kubectl`, `minikube start` et `pip` pendant `docker build` (erreurs `x509` ou `CERTIFICATE_VERIFY_FAILED`). Désactivez l'analyse HTTPS de l'Agent Web avant de commencer.
+
+### 1. Construire et publier les images
+
+Remplacez `rayanederridj` par votre compte Docker Hub, ici et dans `k8s/kustomization.yaml`.
+
+```powershell
+docker login    # se connecter à Docker Hub (préférez un jeton d'accès au mot de passe)
+
+# build : construit l'image ; -t : son nom et sa version
+docker build -t rayanederridj/foodrush-catalog-service:1.0.0 .\services\catalog-service
+docker build -t rayanederridj/foodrush-order-service:1.2.0 .\services\order-service
+docker build -t rayanederridj/foodrush-payment-service:1.1.0 .\services\payment-service
+docker build -t rayanederridj/foodrush-frontend:1.2.0 --build-arg VITE_ENVOY_URL=/grpc .\frontend
+
+# Contrôle de sécurité : liste les failles connues d'une image (inclus dans Docker Desktop)
+docker scout cves rayanederridj/foodrush-payment-service:1.1.0
+
+# push : publie l'image sur Docker Hub
+docker push rayanederridj/foodrush-catalog-service:1.0.0
+docker push rayanederridj/foodrush-order-service:1.2.0
+docker push rayanederridj/foodrush-payment-service:1.1.0
+docker push rayanederridj/foodrush-frontend:1.2.0
+```
+
+À chaque changement de code, augmentez la version dans la commande **et** dans le manifest : une version publiée n'est jamais réécrite.
+
+### 2. Créer le cluster et installer Istio
+
+```powershell
+winget install Kubernetes.minikube    # une seule fois
+# istioctl : https://github.com/istio/istio/releases (testé avec la version 1.32.1)
+
+# calico : le réseau qui applique les NetworkPolicy
+minikube start --driver=docker --cpus=4 --memory=6000 --cni=calico
+istioctl install --set profile=default -y    # Istio et son ingress gateway
+```
+
+### 3. Déployer
+
+```powershell
+# Secrets : copiez le modèle, puis remplacez chaque mot de passe
+Copy-Item .\k8s\.env.k8s.example .\.env.k8s
+notepad .\.env.k8s
+
+kubectl apply -f .\k8s\namespace.yaml    # namespace, avec injection des sidecars Istio
+kubectl create secret generic foodrush-db-credentials -n foodrush `
+  --from-env-file .\.env.k8s --dry-run=client -o yaml | kubectl apply -f -
+kubectl create configmap foodrush-envoy -n foodrush `
+  --from-file=envoy.yaml=.\infrastructure\envoy.yaml --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl apply -k .\k8s-istio                # toute l'application (sans Istio : -k .\k8s)
+kubectl get pods -n foodrush --watch        # attendre 9 pods en 2/2 (application + sidecar)
+```
+
+Un ou deux redémarrages (`RESTARTS`) sont normaux au premier lancement : un service s'arrête si sa base n'est pas encore prête, et Kubernetes le relance.
+
+Si vous aviez déjà un `.env.k8s`, ajoutez-y `PAYMENT_DB_USER`, `PAYMENT_DB_PASSWORD`, `PAYMENT_DB_NAME` et `REDIS_PASSWORD`.
+Après une modification d'`envoy.yaml`, recréez la ConfigMap puis lancez `kubectl rollout restart deployment/envoy -n foodrush`.
+
+### 4. Tester commande → paiement
+
+```powershell
+# Ouvre la gateway sur http://localhost:8088 (laisser la fenêtre ouverte)
+kubectl port-forward -n istio-system service/istio-ingressgateway 8088:80
+```
+
+Commandez un burger, puis payez avec une [carte de test](#cartes-de-test).
+
+```powershell
+kubectl logs -n foodrush deployment/order-service -c order-service --tail 20       # order.created publié, statut reçu
+kubectl logs -n foodrush deployment/payment-service -c payment-service --tail 20   # paiement et résultat
+kubectl exec -n foodrush order-db-0 -c postgres -- psql -U foodrush_orders -d orders -c "SELECT id, status, total_price_cents FROM orders;"
+kubectl exec -n foodrush payment-db-0 -c postgres -- psql -U foodrush_payments -d payments -c "SELECT card_brand, card_last4, card_holder, failure_reason FROM payment_attempts;"
+kubectl exec -n foodrush redis-0 -c redis -- sh -c 'REDISCLI_AUTH=$REDIS_PASSWORD redis-cli XINFO GROUPS orders.events'
+
+# Tests automatisés dans le cluster
+kubectl exec -n foodrush deployment/order-service -c order-service -- pytest -q -p no:cacheprovider
+kubectl exec -n foodrush deployment/payment-service -c payment-service -- pytest -q -p no:cacheprovider
+```
+
+### 5. Vérifier la sécurité
+
+```powershell
+# RBAC : réponses attendues no, yes, no
+kubectl auth can-i get pods -n foodrush --as=system:serviceaccount:foodrush:payment-service
+kubectl auth can-i get pods -n foodrush --as=lecteur --as-group=foodrush-viewers
+kubectl auth can-i get secrets -n foodrush --as=lecteur --as-group=foodrush-deployers
+
+kubectl get peerauthentication -n foodrush    # mTLS : mode STRICT
+
+# NetworkPolicy : depuis un autre namespace, Redis doit être injoignable (TimeoutError)
+kubectl run intrus -n default --image=rayanederridj/foodrush-catalog-service:1.0.0 --restart=Never -i --rm --command -- python -c "import socket; socket.create_connection(('redis.foodrush', 6379), 4)"
+```
+
+- Les services n'utilisent pas l'API Kubernetes : leurs ServiceAccounts n'ont **aucun droit** et aucun jeton n'est monté.
+- Les Secrets Kubernetes sont encodés en base64, pas chiffrés. `.env.k8s` est ignoré par Git.
+
+### Diagnostiquer et supprimer
+
+```powershell
+kubectl describe pod -n foodrush <pod>                       # pourquoi un pod ne démarre pas
+kubectl get events -n foodrush --sort-by=.lastTimestamp      # derniers événements du cluster
+kubectl delete -k .\k8s-istio                                # supprime l'application, garde les volumes
+kubectl delete namespace foodrush                            # supprime AUSSI les données (irréversible)
 ```
 
 ## Ports
@@ -51,8 +284,14 @@ Navigateur                     Docker Compose
 | 8000 | Catalog Service | FastAPI : http://localhost:8000/health |
 | 50052 | Order Service | Serveur gRPC natif |
 | 8001 | Order Service | FastAPI : http://localhost:8001/health |
+| 50053 | Payment Service | Serveur gRPC natif (`SubmitPayment`, `GetPaymentByOrder`) |
+| 8002 | Payment Service | FastAPI : http://localhost:8002/health |
+| 6379 | Redis | Bus d'événements |
 | 5432 | catalog-db | Base du Catalogue |
 | 5433 | order-db | Base des commandes |
+| 5434 | payment-db | Base des paiements |
+| 30080 | frontend Kubernetes | NodePort, uniquement sans Istio (`kubectl apply -k .\k8s`) |
+| 8088 | Istio Gateway | Entrée du cluster, via `kubectl port-forward` |
 
 ## Prérequis
 
@@ -65,7 +304,7 @@ Navigateur                     Docker Compose
 ### Première fois
 
 ```powershell
-# 1. Backend : 2 bases PostgreSQL + Catalog Service + Order Service + Envoy
+# 1. Backend : 3 bases PostgreSQL + Redis + Catalog, Order et Payment Services + Envoy
 cd infrastructure
 Copy-Item .env.example .env        # puis choisissez vos mots de passe dans .env
 docker compose up -d --build
@@ -116,16 +355,18 @@ docker compose down -v       # supprime aussi les deux bases (catalogue recréé
 .\.venv\Scripts\python.exe -m pip install -r services\catalog-service\requirements.txt
 ```
 
-(Les deux services ont les mêmes dépendances.)
+(Les services ont les mêmes dépendances, plus `redis` pour Order et Payment.)
 
 ## Tests et vérifications
 
 ```powershell
 cd infrastructure
 docker compose exec catalog-service pytest -v       # 27 tests (Pydantic, PostgreSQL, gRPC)
-docker compose exec order-service pytest -v         # 24 tests (règles, prix, transaction, gRPC avec le vrai Catalogue)
+docker compose exec order-service pytest -v         # 34 tests (règles, prix, transaction, événements, statuts de paiement)
+docker compose exec payment-service pytest -v       # 41 tests (carte, refus, double soumission, événements, confidentialité)
 docker compose exec catalog-service alembic check   # modèles et migrations cohérents
 docker compose exec order-service alembic check
+docker compose exec payment-service alembic check
 
 docker compose exec catalog-service python -m app.grpc_client PIZZA            # produits d'une catégorie
 docker compose exec catalog-service python -m app.grpc_client chicken-burger   # un produit et ses options
@@ -159,7 +400,11 @@ cd services\catalog-service
 cd ..\order-service
 ..\..\.venv\Scripts\python.exe -m grpc_tools.protoc -I ../../contracts --python_out=app/generated --pyi_out=app/generated --grpc_python_out=app/generated ../../contracts/order.proto ../../contracts/catalog.proto
 
-# TypeScript (les deux contrats)
+# Payment Service
+cd ..\payment-service
+..\..\.venv\Scripts\python.exe -m grpc_tools.protoc -I ../../contracts --python_out=app/generated --pyi_out=app/generated --grpc_python_out=app/generated ../../contracts/payment.proto
+
+# TypeScript (les trois contrats)
 cd ..\..\frontend
 npm run proto
 
@@ -194,17 +439,22 @@ docker compose up -d --build catalog-service
 - ✅ Bases séparées par service, migrations Alembic, données de démonstration jamais écrasées
 - ✅ Design responsive, images locales sous licence libre (crédits : [frontend/public/images/CREDITS.md](frontend/public/images/CREDITS.md))
 - ✅ Gestion des erreurs (service arrêté, produit inconnu, commande refusée) et tests automatisés
-- ⏳ Prochaines phases : paiement, comptes clients, menus, Kubernetes
+- ✅ Paiement par carte simulé (cartes de test, nouvel essai après un refus), relié aux commandes par événements Redis
+- ✅ Déploiement Kubernetes avec Istio Gateway, mTLS, RBAC et NetworkPolicy
+- ⏳ Prochaines phases : comptes clients, menus, déploiement cloud
 
 ## Structure
 
 ```
 FoodRush/
-├── contracts/                       catalog.proto, order.proto : contrats gRPC partagés
+├── contracts/                       catalog, order et payment.proto : contrats gRPC partagés
 ├── services/
 │   ├── catalog-service/             Microservice du catalogue (voir docs/rapport.md, section C)
-│   └── order-service/               Microservice des commandes
+│   ├── order-service/               Microservice des commandes
+│   └── payment-service/             Microservice des paiements (événements Redis)
 ├── frontend/                        Application React
 ├── infrastructure/                  docker-compose.yml, envoy.yaml, .env.example
+├── k8s/                             Manifests Kubernetes (Kustomize)
+├── k8s-istio/                       k8s/ + Istio Gateway et mTLS
 └── docs/                            rapport.md, captures/
 ```

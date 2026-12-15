@@ -10,6 +10,7 @@ Catalogue change un prix plus tard, les commandes existantes ne changent pas.
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -19,6 +20,7 @@ from app.models import (
     OrderItemRow,
     OrderItemSauceRow,
     OrderRow,
+    OutboxEventRow,
 )
 from app.schemas import (
     ItemRequest,
@@ -210,16 +212,43 @@ class OrderService:
             id=str(uuid4()),
             items=items,
             total_price_cents=sum(item.total_price_cents for item in items),
-            status=OrderStatus.PENDING_PAYMENT,
+            status=OrderStatus.AWAITING_PAYMENT,
             created_at=datetime.now(timezone.utc),
         )
 
-        # Une seule transaction : la commande et toutes ses lignes sont enregistrées
-        # ensemble, ou rien du tout (rollback automatique en cas d'erreur).
+        # Une seule transaction : la commande, toutes ses lignes et l'événement à publier
+        # sont enregistrés ensemble, ou rien du tout (rollback automatique en cas d'erreur).
         self.session.add(to_row(order))
+        self.session.add(
+            OutboxEventRow(
+                id=str(uuid4()),
+                event_type="order.created",
+                order_id=order.id,
+                amount_cents=order.total_price_cents,
+                occurred_at=order.created_at,
+            )
+        )
         self.session.commit()
         return order
 
     def get_order(self, order_id: str) -> Order | None:
         row = self.session.get(OrderRow, order_id)
         return to_order(row) if row else None
+
+    def set_payment_result(self, order_id: str, status: OrderStatus) -> bool:
+        """Applique un résultat de paiement. Renvoie False si rien n'a changé.
+
+          AWAITING_PAYMENT -> PAID ou PAYMENT_FAILED
+          PAYMENT_FAILED   -> PAID (nouvel essai réussi)
+
+        Idempotent : une commande payée (ou inconnue) n'est jamais modifiée."""
+        previous = [OrderStatus.AWAITING_PAYMENT.value]
+        if status is OrderStatus.PAID:
+            previous.append(OrderStatus.PAYMENT_FAILED.value)
+        result = self.session.execute(
+            update(OrderRow)
+            .where(OrderRow.id == order_id, OrderRow.status.in_(previous))
+            .values(status=status.value)
+        )
+        self.session.commit()
+        return result.rowcount == 1

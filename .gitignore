@@ -1,5 +1,6 @@
 # Secrets : ne jamais partager le vrai fichier .env
 .env
+.env.k8s
 
 # Environnements et dépendances
 .venv/

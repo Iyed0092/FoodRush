@@ -1,0 +1,9 @@
+# mTLS obligatoire dans le namespace : chaque échange entre Pods (gRPC, PostgreSQL, Redis)
+# est chiffré et authentifié par les sidecars Istio. Une connexion en clair est refusée.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+spec:
+  mtls:
+    mode: STRICT

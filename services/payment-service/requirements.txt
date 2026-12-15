@@ -1,0 +1,20 @@
+# Hébergement du service
+fastapi==0.162.5
+uvicorn==0.54.0
+
+# Modèles de données et base PostgreSQL
+pydantic==2.14.4
+SQLAlchemy==2.0.58
+psycopg[binary]==3.3.9
+alembic==1.20.1          # migrations : fait évoluer le schéma d'une base existante
+
+# gRPC (grpcio-tools sert à générer le code Python depuis payment.proto)
+grpcio==1.86.0
+grpcio-tools==1.86.0
+protobuf==7.36.2
+
+# Bus d'événements (Redis Streams)
+redis==7.4.1
+
+# Tests
+pytest==9.2.0

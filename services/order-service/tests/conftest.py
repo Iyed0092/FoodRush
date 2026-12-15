@@ -4,7 +4,7 @@ import pytest
 
 from app.database import SessionLocal
 from app.generated import catalog_pb2
-from app.models import OrderRow
+from app.models import OrderRow, OutboxEventRow
 
 
 class FakeCatalog:
@@ -58,6 +58,7 @@ def created_order_ids():
     yield order_ids
     with SessionLocal() as session:
         for order_id in order_ids:
+            session.query(OutboxEventRow).filter_by(order_id=order_id).delete()
             row = session.get(OrderRow, order_id)
             if row is not None:
                 session.delete(row)  # les lignes liées suivent (cascade)
