@@ -7,3 +7,6 @@
 node_modules/
 __pycache__/
 .pytest_cache/
+
+# Outil d'installation d'Istio (binaire de 108 Mo, à télécharger soi-même)
+istioctl.exe

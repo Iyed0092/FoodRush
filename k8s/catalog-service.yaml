@@ -33,7 +33,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: catalog-service
-          image: foodrush/catalog-service:1.0.0
+          image: foodrush/catalog-service:1.0.1
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

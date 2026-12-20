@@ -33,7 +33,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: payment-service
-          image: foodrush/payment-service:1.1.0
+          image: foodrush/payment-service:1.1.1
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

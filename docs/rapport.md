@@ -6,7 +6,9 @@
 |---|---|
 | 1 | Catalog Service (3 catégories, 9 produits) et deux pages React : catégories et catalogue |
 | 2 | Catalogue enrichi (9 catégories, 29 produits, sauces, extras, boissons), parcours de personnalisation en 6 étapes, commande à plusieurs produits, **Order Service** (second microservice, sa propre base, prix figés côté serveur) |
-| Suite | Payment Service, événements Redis et Kubernetes (décrits dans le README) ; **Admin Service** : ventes, dépenses et bénéfice par produit (section N) |
+| Suite | **Admin Service** : ventes, dépenses et bénéfice par produit (section N) ; **Payment Service** et événements Redis (section O) ; **Kubernetes et Istio** (section P) ; **sécurité du cluster** (section Q) |
+
+**Correspondance avec le barème** : voir la [section R](#r-correspondance-avec-le-barème).
 
 ---
 
@@ -32,7 +34,7 @@ L'application est un **système distribué** : plusieurs programmes indépendant
 | Évolution des bases | Migrations Alembic ; une base existante est mise à jour sans perte ni écrasement |
 | Tests | 27 tests (Catalog) + 24 tests (Order), tous exécutés avec succès, plus un parcours navigateur automatisé |
 
-Réalisés depuis la version 2 et décrits dans le [README](../README.md) : paiement par carte simulé, relié aux commandes par événements Redis (Payment Service) et déploiement Kubernetes avec Istio. L'**Admin Service** (espace administration) est décrit en [section N](#n-ladmin-service).
+Réalisés depuis la version 2 : l'**Admin Service** (espace administration, [section N](#n-ladmin-service)), le paiement par carte simulé relié aux commandes par événements Redis (**Payment Service**, [section O](#o-le-payment-service-et-les-événements-redis)), le déploiement **Kubernetes avec Istio** ([section P](#p-kubernetes-et-istio)) et la **sécurisation du cluster** ([section Q](#q-sécurité)).
 
 Ne sont **pas** réalisés : comptes clients, authentification, menus (formules), déploiement cloud.
 
@@ -922,6 +924,37 @@ Déposez vos captures dans `docs/captures/` avec les noms indiqués, puis **reti
     `docker compose exec admin-db psql -U foodrush_admin -d admin -c "SELECT product_id, sum(quantity), sum(revenue_cents), sum(cost_cents) FROM sale_lines GROUP BY product_id;"`
     <!-- ![Ventes dans PostgreSQL](captures/15-admin-db.png) -->
 
+### Paiement et événements Redis
+
+16. **Page de paiement** avec la carte de test `4242 4242 4242 4242` : `16-paiement.png`
+    <!-- ![Page de paiement](captures/16-paiement.png) -->
+17. **Paiement refusé** (carte `4000 0000 0000 0002`) : `17-paiement-refuse.png`
+    <!-- ![Paiement refusé](captures/17-paiement-refuse.png) -->
+18. **Événements dans Redis** : `18-redis-events.png`, résultat de
+    `docker compose exec redis sh -c 'REDISCLI_AUTH=$REDIS_PASSWORD redis-cli XRANGE payments.events - + COUNT 5'`
+    <!-- ![Événements Redis](captures/18-redis-events.png) -->
+
+### Kubernetes, Istio et sécurité
+
+19. **Pods du cluster** : `19-k8s-pods.png`, `kubectl get pods -n foodrush` (tous en `2/2 Running` : conteneur + sidecar Istio)
+    <!-- ![Pods Kubernetes](captures/19-k8s-pods.png) -->
+20. **Deployments, StatefulSets et Services** : `20-k8s-resources.png`, `kubectl get deploy,sts,svc -n foodrush`
+    <!-- ![Ressources Kubernetes](captures/20-k8s-resources.png) -->
+21. **Site ouvert via la Gateway Istio** (http://localhost:8088 après le `port-forward`) : `21-istio-gateway.png`
+    <!-- ![Site via la Gateway Istio](captures/21-istio-gateway.png) -->
+22. **mTLS STRICT et NetworkPolicies** : `22-securite.png`, `kubectl get peerauthentication,networkpolicy -n foodrush`
+    <!-- ![mTLS et NetworkPolicies](captures/22-securite.png) -->
+23. **Accès refusé** par une NetworkPolicy (commande du test Q.4) : `23-acces-refuse.png`
+    <!-- ![Accès refusé](captures/23-acces-refuse.png) -->
+24. **RBAC** : `24-rbac.png`, les commandes `kubectl auth can-i` de la section Q.1
+    <!-- ![RBAC](captures/24-rbac.png) -->
+25. **Images sur Docker Hub** (page du dépôt, avec les tags versionnés) : `25-docker-hub.png`
+    <!-- ![Images sur Docker Hub](captures/25-docker-hub.png) -->
+26. **Docker Hub sécurisé** : `26-docker-hub-securite.png`, page *Account settings > Security* avec la double authentification activée et le jeton d'accès
+    <!-- ![Sécurité Docker Hub](captures/26-docker-hub-securite.png) -->
+27. **Scan de vulnérabilités** des images (Docker Scout ou Trivy, section Q.6) : `27-scan-images.png`
+    <!-- ![Scan des images](captures/27-scan-images.png) -->
+
 ---
 
 ## M. Limites et perspectives
@@ -936,7 +969,7 @@ Déposez vos captures dans `docs/captures/` avec les noms indiqués, puis **reti
 | Le seed recrée une association supprimée à la main | Le seed ajoute tout ce qui manque. Retirer durablement une sauce d'un produit demande aussi de la retirer de `demo_data.py` |
 | Migrations sans retour arrière | Les fonctions `downgrade()` ne sont pas écrites : on ne revient pas à un schéma précédent automatiquement |
 | Boissons communes à tous les produits | Pas de restriction par produit (section F) ; ajouter `product_beverages` le permettrait |
-| gRPC sans chiffrement | Les appels entre services ne sont pas en TLS. Acceptable sur le réseau privé de Docker, pas en production |
+| gRPC sans chiffrement sous Docker Compose | En local, les appels entre services ne sont pas en TLS. Sur Kubernetes, Istio chiffre tous les échanges en mTLS (section Q) |
 | Tests d'intégration sur la vraie base | Les tests de l'Order Service écrivent dans `order-db` (puis nettoient). Une base de test dédiée serait plus propre |
 | `ListCategories` lit l'énumération | Une catégorie existe même si elle n'a aucun produit |
 | Images servies par le frontend | Les photos sont dans `frontend/public` ; le Catalogue ne stocke que leur chemin |
@@ -949,7 +982,7 @@ Déposez vos captures dans `docs/captures/` avec les noms indiqués, puis **reti
 | **Comptes clients** | Rattacher une commande à un client authentifié ; `ListMyOrders` |
 | **Menus (formules)** | Un produit + une boisson + un accompagnement à prix réduit ; le calcul resterait dans l'Order Service |
 | **Figer les noms** | Copier aussi les noms dans la commande, pour un ticket fidèle même si la carte change |
-| **Communication asynchrone** | Publier un événement « commande créée » (file de messages) pour la cuisine et la facturation |
+| **Communication asynchrone** | *Réalisé depuis* : événements Redis Streams entre Order, Payment et Admin (section O). Prochaine étape : un service « cuisine » abonné à `order.paid` |
 
 ---
 
@@ -1128,3 +1161,269 @@ Kubernetes : `kubectl kustomize k8s` et `kubectl kustomize k8s-istio` produisent
 | Appels au Catalogue | « Toute la carte » appelle le Catalogue une fois par catégorie (10 appels). Acceptable pour 9 catégories ; un `ListProducts` global l'éviterait |
 | Commandes payées par catégorie | Ce total compte les commandes contenant au moins un produit de la catégorie ; une commande mixte compte dans plusieurs catégories |
 | Produit retiré de la carte | Ses ventes restent en base, mais n'apparaissent plus sur la page, qui part de la carte actuelle |
+
+---
+
+## O. Le Payment Service et les événements Redis
+
+### Le besoin
+
+Une commande validée n'est pas encore payée. Le client saisit sa carte sur une page de paiement ; la commande passe à **payée** ou **paiement refusé**. Le paiement est **simulé** : aucun prestataire réel, aucune donnée bancaire réelle.
+
+| Carte de test | Résultat |
+|---|---|
+| `4242 4242 4242 4242` (Visa), `5555 5555 5555 4444` (Mastercard) | Paiement accepté |
+| `4000 0000 0000 0002` | Paiement refusé (« Carte refusée par la banque. ») |
+
+### Pourquoi des événements plutôt qu'un appel direct
+
+L'Order Service et le Payment Service **ne s'appellent jamais** : ils échangent des événements par **Redis Streams**. Si l'un des deux est arrêté, les événements l'attendent dans Redis ; aucun paiement n'est perdu et aucun service ne bloque l'autre.
+
+```mermaid
+sequenceDiagram
+    participant F as Frontend
+    participant O as Order Service
+    participant R as Redis
+    participant P as Payment Service
+    F->>O: CreateOrder (gRPC)
+    O->>O: commande AWAITING_PAYMENT + outbox (une transaction)
+    O->>R: order.created (stream orders.events)
+    R->>P: groupe payment-service
+    P->>P: paiement PENDING avec le montant de la commande
+    F->>P: SubmitPayment (gRPC, carte)
+    P->>P: validation de la carte (simulée)
+    P->>R: order.paid ou payment.failed (stream payments.events)
+    R->>O: groupe order-service
+    O->>O: commande PAID ou PAYMENT_FAILED
+```
+
+| Stream | Publié par | Lu par (consumer group) | Événements |
+|---|---|---|---|
+| `orders.events` | Order Service | Payment Service | `order.created` (identifiant et montant) |
+| `payments.events` | Payment Service | Order Service, Admin Service | `order.paid`, `payment.failed` |
+| `events.dead-letter` | tous | (analyse manuelle) | événements illisibles mis de côté |
+
+### Fiabilité
+
+| Risque | Solution |
+|---|---|
+| Redis indisponible au moment de la commande | **Outbox transactionnelle** : l'événement est écrit dans PostgreSQL (`outbox_events`) dans la même transaction que la commande, puis publié dès que Redis répond |
+| Événement reçu deux fois | **Idempotence** : un seul paiement par commande (contrainte d'unicité). Testé : 8 envois simultanés donnent un seul paiement |
+| Service arrêté pendant un traitement | Pas de `XACK` : l'événement est repris par `XAUTOCLAIM` |
+| Événement illisible | Copié dans `events.dead-letter`, puis confirmé, pour ne pas bloquer la file |
+| Stream qui grossit sans fin | `MAXLEN ~ 10000` |
+
+Vérifié : Redis arrêté pendant un paiement, puis relancé → la commande passe bien à `PAID`.
+
+### Sécurité des données de carte
+
+- Le **montant n'est jamais envoyé par le navigateur** : le Payment Service le reçoit de l'Order Service par l'événement `order.created`.
+- Le numéro complet et le CVV ne sont **jamais stockés** : ni en base, ni dans Redis, ni dans les événements, ni dans les logs. La base garde seulement la marque, les 4 derniers chiffres, le nom du titulaire et la date d'expiration.
+- Vérifié par un test automatique (`test_card_privacy.py`) et par une recherche dans 562 lignes de logs, la base et Redis : aucun numéro ni CVV trouvé.
+
+### Tests
+
+`docker compose exec payment-service pytest -v` : **41 tests** passés ; Order Service : **34 tests** passés.
+
+---
+
+## P. Kubernetes et Istio
+
+### De l'image au cluster
+
+```mermaid
+flowchart LR
+    D["Dockerfile<br/>(1 par service)"] -- "docker build" --> I["Image versionnée<br/>ex. foodrush-order-service:1.2.1"]
+    I -- "docker push" --> H[("Docker Hub<br/>rayanederridj/*")]
+    H -- "kubectl apply -k k8s-istio" --> K["Cluster minikube<br/>namespace foodrush"]
+```
+
+| Image (Docker Hub) | Version |
+|---|---|
+| `rayanederridj/foodrush-catalog-service` | 1.0.1 |
+| `rayanederridj/foodrush-order-service` | 1.2.1 |
+| `rayanederridj/foodrush-payment-service` | 1.1.1 |
+| `rayanederridj/foodrush-admin-service` | 1.0.1 |
+| `rayanederridj/foodrush-frontend` | 1.3.1 |
+
+Les images ont toujours une **version** (jamais `latest`) : on sait exactement ce qui tourne, et on peut revenir en arrière.
+
+### Les ressources
+
+| Ressource | Pour quoi | Fichiers |
+|---|---|---|
+| **Deployment + Service** | Un par microservice (catalog, order, payment, admin), plus le frontend et Envoy | `k8s/*-service.yaml`, `k8s/frontend.yaml`, `k8s/envoy.yaml` |
+| **StatefulSet + volume** | Les 4 PostgreSQL et Redis : chaque base garde ses données si le pod redémarre | `k8s/*-db.yaml`, `k8s/redis.yaml` |
+| **Secret** | Mots de passe des bases et de Redis, créé depuis `.env.k8s` (non commité) | `k8s/.env.k8s.example` |
+| **ConfigMap** | Configuration d'Envoy | créé depuis `infrastructure/envoy.yaml` |
+| **Sondes** | `startupProbe`, `readinessProbe`, `livenessProbe` sur `/health` : Kubernetes n'envoie du trafic qu'aux pods prêts et relance un pod bloqué | chaque `*-service.yaml` |
+| **Kustomize** | `k8s/` = application seule ; `k8s-istio/` = la même chose + Gateway + mTLS | `kustomization.yaml` |
+
+Au premier lancement, les services affichent souvent **1 redémarrage** : ils démarrent avant que leur base soit prête, s'arrêtent, et Kubernetes les relance. C'est l'auto-réparation de Kubernetes.
+
+### La Gateway Istio
+
+Istio ajoute à chaque pod un **sidecar** (un proxy Envoy) : les pods affichent `2/2`. L'**Istio Gateway** est la seule porte d'entrée du cluster ; un **VirtualService** route les requêtes :
+
+| Chemin | Destination |
+|---|---|
+| `/grpc/*` | Envoy (gRPC-Web → gRPC), puis le bon microservice |
+| tout le reste | le frontend (nginx) |
+
+```mermaid
+flowchart LR
+    U["Navigateur"] --> G["Istio Gateway<br/>(istio-ingressgateway)"]
+    G -- "/" --> FE["frontend"]
+    G -- "/grpc/" --> EN["envoy"]
+    EN --> CS["catalog-service"]
+    EN --> OS["order-service"]
+    EN --> PS["payment-service"]
+    EN --> AS["admin-service"]
+    OS -- gRPC --> CS
+    AS -- gRPC --> CS
+    AS -- gRPC --> OS
+    OS <-- "événements" --> RD[("redis")]
+    PS <-- "événements" --> RD
+    RD --> AS
+```
+
+Le frontend n'est plus exposé en NodePort dans la version Istio : tout passe par la Gateway.
+
+### Vérifié dans un cluster minikube (Istio 1.32.1, Calico)
+
+Pods en `2/2`, site accessible par la Gateway (HTTP 200), commande payée avec la carte 4242 → `PAID`, tests 34 (Order) et 41 (Payment) passés **dans le cluster**. L'Admin Service, ajouté ensuite, a été validé avec `kubectl kustomize` mais pas encore redéployé dans un cluster.
+
+---
+
+## Q. Sécurité
+
+### Q.1 RBAC
+
+Fichier `k8s/rbac.yaml`.
+
+- **Un ServiceAccount par composant**, avec `automountServiceAccountToken: false` : aucun pod ne reçoit de jeton pour parler à l'API Kubernetes. Si un service est piraté, il ne peut pas piloter le cluster.
+- **Deux rôles pour les humains**, limités au namespace `foodrush` :
+
+| Rôle | Groupe | Droits | Interdit |
+|---|---|---|---|
+| `foodrush-viewer` | `foodrush-viewers` | lire pods, logs, services, événements, deployments | toute modification, les Secrets |
+| `foodrush-deployer` | `foodrush-deployers` | lire, et créer ou mettre à jour deployments, statefulsets, services | supprimer, lire les Secrets |
+
+Vérification :
+
+```powershell
+kubectl auth can-i get pods -n foodrush --as=system:serviceaccount:foodrush:payment-service  # no
+kubectl auth can-i list pods -n foodrush --as=alice --as-group=foodrush-viewers        # yes
+kubectl auth can-i delete pods -n foodrush --as=alice --as-group=foodrush-viewers      # no
+kubectl auth can-i get secrets -n foodrush --as=alice --as-group=foodrush-viewers      # no
+kubectl auth can-i update deployments -n foodrush --as=bob --as-group=foodrush-deployers  # yes
+kubectl auth can-i delete deployments -n foodrush --as=bob --as-group=foodrush-deployers  # no
+```
+
+### Q.2 Chiffrement des échanges : mTLS Istio
+
+Fichier `k8s-istio/mtls.yaml` : `PeerAuthentication` en mode **STRICT**. Tous les échanges entre pods (gRPC, PostgreSQL, Redis) sont **chiffrés et authentifiés** par les sidecars ; une connexion en clair est refusée. Chaque service a une identité (son ServiceAccount) vérifiée par certificat.
+
+### Q.3 Pods durcis
+
+Chaque conteneur applicatif :
+
+| Réglage | Effet |
+|---|---|
+| `runAsNonRoot`, `runAsUser: 10001` | jamais root |
+| `readOnlyRootFilesystem: true` | un attaquant ne peut pas modifier les fichiers du conteneur |
+| `allowPrivilegeEscalation: false`, `capabilities: drop: [ALL]` | aucun privilège Linux supplémentaire |
+| `seccompProfile: RuntimeDefault` | appels système filtrés |
+| `resources` (requests/limits) | un service ne peut pas consommer toute la machine |
+
+Limite : `catalog-db` et `order-db` démarrent encore en root (l'image PostgreSQL passe ensuite à l'utilisateur `postgres`) ; `payment-db`, `admin-db` et Redis sont non-root dès le départ.
+
+### Q.4 Réseau : NetworkPolicies
+
+Fichier `k8s/network-policies.yaml`, appliqué par Calico. Par défaut **tout est interdit** (`default-deny-ingress`), puis seuls les flux nécessaires sont ouverts : chaque base n'est joignable que par son service, Redis seulement par Order, Payment et Admin, les microservices seulement par Envoy (et entre eux quand c'est prévu).
+
+Test : un pod lancé depuis un autre namespace ne peut pas joindre Redis.
+
+```powershell
+kubectl run intrus -n default --image=rayanederridj/foodrush-catalog-service:1.0.1 --restart=Never -i --rm --command -- python -c "import socket; socket.create_connection(('redis.foodrush', 6379), 4)"
+# résultat attendu : TimeoutError
+```
+
+Vérifié dans le cluster : Redis, `payment-db` et l'Order Service refusent un pod étranger (délai dépassé), le frontend aussi (connexion réinitialisée).
+
+### Q.5 Secrets et registry
+
+- **Aucun mot de passe dans les YAML commités** : ils sont dans un Secret Kubernetes créé depuis `.env.k8s`, ignoré par git.
+- **Docker Hub** : double authentification (2FA) activée sur le compte, et `docker login` fait avec un **jeton d'accès personnel** (Personal Access Token) aux droits limités, jamais avec le mot de passe.
+- Images **versionnées**, jamais `latest`.
+
+### Q.6 Contrôle de sécurité des images
+
+Les images sont analysées avec **Docker Scout** (inclus dans Docker Desktop) pour trouver les vulnérabilités connues (CVE) :
+
+```powershell
+docker scout quickview rayanederridj/foodrush-payment-service:1.1.1
+docker scout cves --only-severity critical,high rayanederridj/foodrush-payment-service:1.1.1
+```
+
+Alternative équivalente : **Trivy** (`trivy image <image>` pour les images, `trivy config .\k8s` pour les manifests).
+
+**Avant correction** (`docker scout quickview`, décembre 2026) :
+
+| Image | Image de base | Critiques | Hautes | Moyennes | Basses |
+|---|---|---|---|---|---|
+| catalog-service 1.0.0 | `python:3.12-slim` | 2 | 7 | 15 | 41 |
+| order-service 1.2.0 | `python:3.12-slim` | 2 | 7 | 15 | 41 |
+| payment-service 1.1.0 | `python:3.12-slim` | 2 | 7 | 15 | 41 |
+| admin-service 1.0.0 | `python:3.12-slim` | 2 | 7 | 15 | 41 |
+| frontend 1.3.0 | `nginx:1.27-alpine` | 18 | 69 | 83 | 26 |
+
+Analyse :
+
+- **Toutes les failles viennent de l'image de base** (les chiffres de l'image et de sa base sont identiques) : nos dépendances et notre code n'en ajoutent aucune.
+- Les services Python avaient été construits avec une **copie ancienne** de `python:3.12-slim` gardée en cache ; Docker Scout indique que la version à jour de cette même image n'a plus que 2 critiques et 1 haute.
+- Le frontend utilisait **nginx 1.27**, une branche ancienne de nginx. La branche stable actuelle, `nginx:1.30-alpine`, passe de 18 à **1 critique** et de 69 à **4 hautes** (scan de l'image de base seule).
+- Scout signale aussi « Image runs as the root user » pour nginx : c'est l'image seule. Dans Kubernetes, `k8s/frontend.yaml` impose `runAsNonRoot` et l'utilisateur 101 (section Q.3).
+
+**Correction appliquée** :
+
+1. `frontend/Dockerfile` : `FROM nginx:1.27-alpine` remplacé par `FROM nginx:1.30-alpine` ;
+2. toutes les images reconstruites avec `docker build --pull`, qui force le téléchargement de la dernière version de l'image de base au lieu de la copie en cache ;
+3. nouveaux numéros de version (catalog 1.0.1, order 1.2.1, payment 1.1.1, admin 1.0.1, frontend 1.3.1) : une version publiée n'est jamais réécrite.
+
+**Après correction** (nouveau scan des images publiées) :
+
+| Image | Image de base | Critiques | Hautes | Moyennes | Basses | Failles corrigeables restantes |
+|---|---|---|---|---|---|---|
+| catalog-service 1.0.1 | `python:3.12-slim` | 2 | 1 | 10 | 28 | **aucune** |
+| order-service 1.2.1 | `python:3.12-slim` | 2 | 1 | 10 | 28 | **aucune** |
+| payment-service 1.1.1 | `python:3.12-slim` | 2 | 1 | 10 | 28 | **aucune** |
+| admin-service 1.0.1 | `python:3.12-slim` | 2 | 1 | 10 | 28 | **aucune** |
+| frontend 1.3.1 | `nginx:1.30-alpine` | 1 | 4 | 2 | 1 | 1 critique, 4 hautes |
+
+| Bilan | Avant | Après |
+|---|---|---|
+| Failles critiques (5 images) | 26 | **9** |
+| Failles hautes (5 images) | 97 | **8** |
+| Failles « high-profile » (très exploitées) | 2 | **0** |
+
+- **Services Python** : Docker Scout ne trouve plus **aucune faille critique ou haute corrigeable**. Les 2 critiques restantes n'ont pas encore de correctif publié par Debian (l'éditeur de l'image de base) ; elles disparaîtront à une prochaine reconstruction.
+- **Frontend** : il reste 1 critique et 4 hautes dans les paquets d'Alpine de l'image nginx. Elles seront corrigées dès que l'image officielle `nginx:1.30-alpine` sera republiée, par un simple `docker build --pull`.
+- « Image runs as the root user » reste affiché : c'est le comportement de l'image seule. En cluster, chaque pod est forcé en utilisateur non-root par son `securityContext` (section Q.3).
+
+C'est la démarche normale : scanner, corriger, re-scanner à chaque nouvelle version.
+
+---
+
+## R. Correspondance avec le barème
+
+| Palier | Exigence | Réalisation | Où |
+|---|---|---|---|
+| 10/20 | Un service, Dockerfile, Docker Hub, Deployment + Service | 4 microservices + frontend, chacun avec son Dockerfile et son image versionnée | `services/*/Dockerfile`, section P |
+| Bonus | gRPC | Toutes les communications en gRPC (gRPC-Web pour le navigateur via Envoy) | `contracts/*.proto`, section H |
+| 12/20 | Gateway | Istio Gateway + VirtualService | `k8s-istio/gateway.yaml`, section P |
+| 14/20 | Deux services qui communiquent | Order → Catalog, Admin → Catalog et Order, en gRPC | sections G, N |
+| 15/20 | Troisième service par événements Redis | Payment ↔ Order par Redis Streams ; Admin abonné à `payments.events` | section O |
+| 16/20 | Base de données | 4 PostgreSQL (une par service), volumes persistants | sections F, G, N, P |
+| 18/20 | Sécuriser le cluster | RBAC, mTLS STRICT, NetworkPolicies, pods durcis, Secrets, Docker Hub (2FA, jeton), scan des images | section Q |
+| 20/20 | Cloud (bonus) | *Non réalisé* (voir le README pour la marche à suivre sur GKE) | — |

@@ -65,8 +65,8 @@ L'Admin Service écoute les paiements réussis (`order.paid`), lit le contenu de
 | 14/20 : deux services communiquent | Order appelle Catalog en gRPC ; Admin appelle Catalog et Order en gRPC | `services/order-service/app/catalog_client.py`, `services/admin-service/app/clients.py` |
 | 15/20 : événements Redis | Order ⇄ Payment par Redis Streams ; Admin écoute `order.paid` (son propre consumer group) | `services/*/app/events.py`, `event_bus.py`, `k8s/redis.yaml` |
 | 16/20 : base de données | Un PostgreSQL par service, sur volume persistant | `k8s/*-db.yaml` |
-| 18/20 : sécurité | RBAC, mTLS `STRICT`, NetworkPolicy, Secrets, conteneurs non-root, scan d'images | `k8s/rbac.yaml`, `k8s-istio/mtls.yaml`, `k8s/network-policies.yaml` |
-| 20/20 : cloud | Non réalisé | – |
+| 18/20 : sécurité | RBAC, mTLS `STRICT`, NetworkPolicy, Secrets, conteneurs non-root, Docker Hub (2FA, jeton), scan d'images (Docker Scout) | `k8s/rbac.yaml`, `k8s-istio/mtls.yaml`, `k8s/network-policies.yaml`, [Sécuriser le registry](#sécuriser-le-registry-docker-hub) |
+| 20/20 : cloud | Non réalisé ; marche à suivre prête | [Déploiement cloud](#déploiement-cloud--google-kubernetes-engine-bonus-non-réalisé) |
 
 Limite connue : `catalog-db` et `order-db` démarrent encore en root (l'image PostgreSQL passe ensuite à l'utilisateur `postgres`). `payment-db`, `admin-db`, Redis et tous les autres conteneurs sont non-root dès le départ.
 
@@ -224,21 +224,21 @@ Remplacez `rayanederridj` par votre compte Docker Hub, ici et dans `k8s/kustomiz
 docker login    # se connecter à Docker Hub (préférez un jeton d'accès au mot de passe)
 
 # build : construit l'image ; -t : son nom et sa version
-docker build -t rayanederridj/foodrush-catalog-service:1.0.0 .\services\catalog-service
-docker build -t rayanederridj/foodrush-order-service:1.2.0 .\services\order-service
-docker build -t rayanederridj/foodrush-payment-service:1.1.0 .\services\payment-service
-docker build -t rayanederridj/foodrush-admin-service:1.0.0 .\services\admin-service
-docker build -t rayanederridj/foodrush-frontend:1.3.0 --build-arg VITE_ENVOY_URL=/grpc .\frontend
+docker build --pull -t rayanederridj/foodrush-catalog-service:1.0.1 .\services\catalog-service
+docker build --pull -t rayanederridj/foodrush-order-service:1.2.1 .\services\order-service
+docker build --pull -t rayanederridj/foodrush-payment-service:1.1.1 .\services\payment-service
+docker build --pull -t rayanederridj/foodrush-admin-service:1.0.1 .\services\admin-service
+docker build --pull -t rayanederridj/foodrush-frontend:1.3.1 --build-arg VITE_ENVOY_URL=/grpc .\frontend
 
 # Contrôle de sécurité : liste les failles connues d'une image (inclus dans Docker Desktop)
-docker scout cves rayanederridj/foodrush-payment-service:1.1.0
+docker scout cves rayanederridj/foodrush-payment-service:1.1.1
 
 # push : publie l'image sur Docker Hub
-docker push rayanederridj/foodrush-catalog-service:1.0.0
-docker push rayanederridj/foodrush-order-service:1.2.0
-docker push rayanederridj/foodrush-payment-service:1.1.0
-docker push rayanederridj/foodrush-admin-service:1.0.0
-docker push rayanederridj/foodrush-frontend:1.3.0
+docker push rayanederridj/foodrush-catalog-service:1.0.1
+docker push rayanederridj/foodrush-order-service:1.2.1
+docker push rayanederridj/foodrush-payment-service:1.1.1
+docker push rayanederridj/foodrush-admin-service:1.0.1
+docker push rayanederridj/foodrush-frontend:1.3.1
 ```
 
 À chaque changement de code, augmentez la version dans la commande **et** dans le manifest : une version publiée n'est jamais réécrite.
@@ -310,7 +310,7 @@ kubectl auth can-i get secrets -n foodrush --as=lecteur --as-group=foodrush-depl
 kubectl get peerauthentication -n foodrush    # mTLS : mode STRICT
 
 # NetworkPolicy : depuis un autre namespace, Redis doit être injoignable (TimeoutError)
-kubectl run intrus -n default --image=rayanederridj/foodrush-catalog-service:1.0.0 --restart=Never -i --rm --command -- python -c "import socket; socket.create_connection(('redis.foodrush', 6379), 4)"
+kubectl run intrus -n default --image=rayanederridj/foodrush-catalog-service:1.0.1 --restart=Never -i --rm --command -- python -c "import socket; socket.create_connection(('redis.foodrush', 6379), 4)"
 ```
 
 - Les services n'utilisent pas l'API Kubernetes : leurs ServiceAccounts n'ont **aucun droit** et aucun jeton n'est monté.
@@ -324,6 +324,49 @@ kubectl get events -n foodrush --sort-by=.lastTimestamp      # derniers événem
 kubectl delete -k .\k8s-istio                                # supprime l'application, garde les volumes
 kubectl delete namespace foodrush                            # supprime AUSSI les données (irréversible)
 ```
+
+### Sécuriser le registry Docker Hub
+
+Sur https://hub.docker.com, menu **Account settings** (rubriques *Two-factor authentication* et *Personal access tokens*) :
+
+1. Activez la **double authentification** (2FA) avec une application comme Google Authenticator, et gardez les codes de secours.
+2. Créez un **jeton d'accès** nommé `foodrush-push`, avec les droits *Read & Write* (pas *Delete*).
+3. Connectez-vous avec ce jeton au lieu du mot de passe :
+   ```powershell
+   docker logout
+   docker login -u rayanederridj    # collez le jeton quand le mot de passe est demandé
+   ```
+4. Dans **Docker Scout** (menu du dépôt), activez l'analyse des images : chaque `docker push` est alors scanné automatiquement.
+
+## Déploiement cloud : Google Kubernetes Engine (bonus, non réalisé)
+
+Même application, même commande `kubectl apply -k`. Seul le cluster change : il est chez Google au lieu de minikube. Coût : couvert par les crédits gratuits Google Cloud ; **supprimez le cluster après la démo**.
+
+```powershell
+# 1. Google Cloud CLI : https://cloud.google.com/sdk/docs/install
+gcloud auth login
+gcloud config set project <ID_DU_PROJET>
+gcloud services enable container.googleapis.com
+
+# 2. Cluster avec NetworkPolicy activées (équivalent de --cni=calico)
+gcloud container clusters create foodrush --zone europe-west1-b `
+  --num-nodes 3 --machine-type e2-standard-2 --enable-network-policy
+gcloud container clusters get-credentials foodrush --zone europe-west1-b
+
+# 3. Istio, puis exactement les commandes de la section « 3. Déployer »
+istioctl install --set profile=default -y
+kubectl apply -f .\k8s\namespace.yaml
+# ... Secret, ConfigMap, puis :
+kubectl apply -k .\k8s-istio
+
+# 4. Adresse publique du site (colonne EXTERNAL-IP), à ouvrir dans le navigateur
+kubectl get service istio-ingressgateway -n istio-system
+
+# 5. Après la démo : supprimer le cluster pour ne plus rien payer
+gcloud container clusters delete foodrush --zone europe-west1-b
+```
+
+Sur GKE, la Gateway reçoit une **vraie adresse IP publique** (Service `LoadBalancer`) : le `port-forward` n'est plus nécessaire.
 
 ## Ports
 
